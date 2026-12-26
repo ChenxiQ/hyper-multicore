@@ -16,7 +16,7 @@
 
 from hyper_multicore._core_spec import DEFAULT_CORE_SPEC
 from hyper_multicore.modules.mega_moe.backends.bf16.activation import build_activation_node
-from hyper_multicore.modules.mega_moe.numerics import SiTUGLUParameters, SwiGLUParameters
+from hyper_multicore.modules.mega_moe.numerics import ActivationParameters, SwiGLUParameters
 from hyper_multicore.modules.mega_moe.probability import declare_probability_dataflow
 from hyper_multicore.modules.mega_moe.task_options import validate_task_options
 from hyper_multicore.scheduler.config import TaskSplitValue
@@ -178,7 +178,7 @@ def build_forward_graph(tsv: TaskSplitValue, *,
                         intermediate_size: int = 2048,
                         dtype_size:        int = 2,
                         num_cube_cores:    int = DEFAULT_CORE_SPEC.num_cube_cores,
-                        activation_parameters: SwiGLUParameters | SiTUGLUParameters | None = None,
+                        activation_parameters: ActivationParameters | None = None,
                         expert_weight_layout: str = "EIO",
                         apply_probs_before_fc2: bool = False) -> ComputeGraph:
     """Build the MoE-FFN forward DAG: dispatch -> up_proj -> activation -> down_proj -> combine.

@@ -31,7 +31,7 @@ from hyper_multicore.modules.mega_moe.backends.bf16.forward import graph as forw
 from hyper_multicore.modules.mega_moe.backends.bf16.plan import (
     _build_runtime_artifacts, _build_task_values, build_mega_moe_plan,
 )
-from hyper_multicore import SiTUGLUParameters
+from hyper_multicore import PowLUParameters, SiTUGLUParameters
 from hyper_multicore.modules.mega_moe.spec import MegaMoeSpec
 from hyper_multicore.modules.mega_moe.schedule_policy import MegaMoeSchedulePolicy, pipeline_cube_queue
 from hyper_multicore.modules.mega_moe.task_options import validate_task_options
@@ -87,6 +87,78 @@ class TestTaskContracts(unittest.TestCase):
                     task.tiling_data_offset = 4
                     with self.assertRaisesRegex(ValueError, "tiling location"):
                         serialize_runtime_config(cfg)
+
+    def test_powlu_tiling(self):
+        """Check every positive and negative compensation coefficient against a direct FP64 reference."""
+        grid = torch.arange(128, dtype=torch.float64) / 128 + 1
+        magnitude = (torch.exp2(torch.arange(-18, 14, dtype=torch.float64))[:, None] * grid).flatten()
+        gate = torch.cat((magnitude, -magnitude))
+        index = ((gate.abs().float().view(torch.int32) >> 16) + 4096 * (gate < 0)).long() % 8192
+        for m in (1.0, 2.0, 2.5, 3.5, 7.0):
+            with self.subTest(m=m):
+                spec = replace(self.spec(), activation_parameters=PowLUParameters(power_adaptive_m=m))
+                plan = build_mega_moe_plan(spec, "cpu")
+                header = struct.pack("<f28x", m)
+                self.assertEqual(bytes(plan.swiglu_tiling.tolist()), header)
+                record = plan.swiglu_grad_tiling
+                self.assertEqual(record.numel(), 65568)
+                self.assertEqual(bytes(record[:32].tolist()), header)
+                high, low = record[32:].view(torch.float32).chunk(2)
+                t = torch.where(gate > 0, gate, 1.0)
+                ref = torch.where(gate > 0, t.pow(m / (1 + t.sqrt())), gate) * gate.sigmoid()
+                self.assertTrue(torch.equal(high[index], ref.bfloat16().float()))
+                torch.testing.assert_close(high[index].double() + low[index].double(), ref, rtol=3e-10, atol=1e-18)
+
+    def test_powlu_preserves_weighted_schedule(self):
+        """Only activation IDs and protocol family change from the weighted SiTUGLU graph."""
+        for topology in (self.spec(), self.spec("pull"), replace(self.spec(), expert_weight_layout="EOI"),
+                         replace(self.spec(), local_num_tokens=131072, lowering="compact")):
+            spec = replace(topology, activation_parameters=PowLUParameters(power_adaptive_m=2.5))
+            base = replace(topology, activation_parameters=SiTUGLUParameters(beta=4.0))
+            fwd, fc, bwd, bc = _build_runtime_artifacts(spec)
+            _, ref_fc, _, ref_bc = _build_runtime_artifacts(base)
+            for graph, cfg, ref, kind, label, ports in (
+                (fwd, fc, ref_fc, TaskType.TASK_POWLU, "PowLU", [7, 8, 16]),
+                (bwd, bc, ref_bc, TaskType.TASK_POWLU_GRAD, "PowLUGrad", [8, 9, 10, 25]),
+            ):
+                op = graph.get_op("activation")
+                self.assertEqual(op.param_positions, ports)
+                self.assertEqual(op.diagnostic_stage_name, label)
+                self.assertEqual(cfg.protocol_version, 4 + int(spec.dispatch_mode == "pull"))
+                self.assertEqual(op.tensor_effects[0].reads, ("received_p",))
+                self.assertEqual(op.tensor_effects[0].writes, ("received_dp",) if cfg is bc else ())
+                tasks = [task for task in cfg.all_tasks if task.task_type == kind]
+                self.assertEqual(len(tasks), op.task_num)
+                self.assertTrue(tasks)
+                serialize_runtime_config(cfg)
+                # Normalize the two intended ABI differences before comparing every byte.
+                cfg.protocol_version = ref.protocol_version
+                with self.assertRaisesRegex(ValueError, "protocol"):
+                    serialize_runtime_config(cfg)
+                for task in tasks:
+                    task.task_type = TaskType.TASK_SITU_GLU_GRAD if cfg is bc else TaskType.TASK_SITU_GLU
+                self.assertEqual(serialize_runtime_config(cfg), serialize_runtime_config(ref))
+
+    def test_powlu_plan_rejections(self):
+        """Reject unsupported BF16 plans and malformed scalar operands before launch."""
+        spec = replace(self.spec(), activation_parameters=PowLUParameters(power_adaptive_m=3.5))
+        for override in (dict(architecture=3510), dict(precision="mxfp8"), dict(apply_probs_before_fc2=False)):
+            with self.subTest(override=override), self.assertRaisesRegex(ValueError, "PowLU"):
+                _build_runtime_artifacts(replace(spec, **override))
+        _, fc, _, bc = _build_runtime_artifacts(spec)
+        for cfg, kind in ((fc, TaskType.TASK_POWLU), (bc, TaskType.TASK_POWLU_GRAD)):
+            task = next(t for t in cfg.all_tasks if t.task_type == kind)
+            for obj, field, value in (
+                (task, "extra_value_0", 1), (task, "extra_value_1", 0), (task, "extra_value_1", 5),
+                (task, "tiling_data_offset", 32), (task, "tiling_data_position", 0),
+                (task.inputs[0], "data_type", 4), (task.outputs[0], "input_position", 5),
+                (task.outputs[1], "input_position", 0), (task, "num_outputs", 1),
+            ):
+                saved = getattr(obj, field)
+                setattr(obj, field, value)
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    serialize_runtime_config(cfg)
+                setattr(obj, field, saved)
 
     def test_probability_effects_exist_before_diagnostics(self):
         """Same graph operand drives execution, effects and diagnostic views."""

@@ -28,7 +28,7 @@ import torch.distributed as dist
 from hyper_multicore._core_spec import get_device_core_spec
 from hyper_multicore._loader import query_npu_arch
 from hyper_multicore.scheduler.config import ATOMIC_ADD_VALUE_LEN, EVENT_INVALID_ID, align_event_capacity
-from .numerics import SiTUGLUParameters, SwiGLUParameters
+from .numerics import ActivationParameters, PowLUParameters, SiTUGLUParameters, SwiGLUParameters
 from .recompute import MegaMoeRecomputeOptions
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ class MegaMoeSpec:
     combine_split: int = _COMMUNICATION_SPLIT
     swiglu_split: int = _COMMUNICATION_SPLIT
     partial_weight_grad_dtype: str | None = None
-    activation_parameters: SwiGLUParameters | SiTUGLUParameters = field(default_factory=SwiGLUParameters)
+    activation_parameters: ActivationParameters = field(default_factory=SwiGLUParameters)
     max_local_num_tokens: int | None = None
     schedule_tokens: int | None = None
     expert_weight_layout: str = "EIO"
@@ -302,6 +302,8 @@ def _bind_execution_options(specification: Mapping[str, Any], architecture: int)
     if architecture != 3510 and (forward_schedule is not None or backward_schedule is not None):
         raise ValueError("MegaMoE phase schedule overrides require NPU_ARCH=3510")
     activation = specification["activation_parameters"]
+    if isinstance(activation, PowLUParameters) and architecture != 2201:
+        raise ValueError("PowLU requires NPU_ARCH=2201")
     if isinstance(activation, SiTUGLUParameters):
         if architecture not in (2201, 3510):
             raise ValueError("SiTUGLU requires NPU_ARCH=2201 or NPU_ARCH=3510")

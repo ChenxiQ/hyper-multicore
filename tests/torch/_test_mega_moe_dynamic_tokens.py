@@ -32,7 +32,10 @@ from torch.fx.experimental.proxy_tensor import make_fx
 from torch.nn import functional
 from torch.utils.checkpoint import checkpoint
 
-from hyper_multicore import MegaMoeExperts, MegaMoeNumericsOptions, SwiGLUParameters
+from hyper_multicore import (
+    MegaMoeExperts, MegaMoeNumericsOptions, PowLUParameters, SiTUGLUParameters, SwiGLUParameters,
+)
+from hyper_multicore._loader import query_npu_arch
 from hyper_multicore.experimental import MegaMoeTuningOptions
 from hyper_multicore.modules.mega_moe import route as route_module
 from hyper_multicore.modules.mega_moe import invocation as invocation_module
@@ -91,6 +94,7 @@ def _fp32_oracle(weights: tuple, inputs: tuple) -> tuple:
 def _rounded_oracle(
     weights: tuple, inputs: tuple, *, before_fc2: bool = False,
     swiglu_limit: float | None = None, clamp_after_silu: bool = False,
+    parameters: PowLUParameters | SiTUGLUParameters | None = None,
 ) -> tuple:
     """Differentiate grouped Torch/PTA primitives with upstream BF16 boundaries.
 
@@ -112,7 +116,20 @@ def _rounded_oracle(
         routed, mapping = torch_npu.npu_moe_token_permute(x, ids.to(torch.int32))
         group_list = torch.bincount(ids.reshape(-1).to(torch.int64), minlength=first.shape[0]).cumsum(0)
         projection = grouped_matmul(routed, first, group_list=group_list)
-        if swiglu_limit is None:
+        if isinstance(parameters, PowLUParameters):
+            # Weight the full FP32 product and round exactly once at the FC2 boundary.
+            gate, up = projection.float().chunk(2, dim=-1)
+            positive = gate > 0
+            t = torch.where(positive, gate, torch.ones_like(gate))
+            powered = t.pow(parameters.power_adaptive_m / (1 + t.sqrt()))
+            activation = torch.where(positive, powered, gate) * gate.sigmoid() * up
+        elif isinstance(parameters, SiTUGLUParameters):
+            gate, up = projection.float().chunk(2, dim=-1)
+            beta, linear = parameters.beta, parameters.linear_beta
+            if linear > 0:
+                up = linear * (up / linear).tanh()
+            activation = (beta * (gate / beta).tanh() * gate.sigmoid() * up).to(projection.dtype)
+        elif swiglu_limit is None:
             activation = torch_npu.npu_swiglu(projection, dim=-1)
         else:
             gate, up = projection.float().chunk(2, dim=-1)
@@ -121,7 +138,7 @@ def _rounded_oracle(
             activation = (gate * up.clamp(min=-swiglu_limit, max=swiglu_limit)).to(projection.dtype)
         if before_fc2:
             routed_probs = probs.new_zeros(probs.numel()).scatter(0, mapping.long(), probs.flatten())
-            activation = (activation.float() * routed_probs[:, None]).to(activation.dtype)
+            activation = (activation.float() * routed_probs.float()[:, None]).to(projection.dtype)
         values = grouped_matmul(activation, second, group_list=group_list)
         output = torch_npu.npu_moe_token_unpermute(
             values, mapping, torch.ones_like(probs) if before_fc2 else probs)
@@ -795,6 +812,105 @@ def _assert_numerical_mode_references(references: dict) -> None:
     pre, post = (references[False, clamp].float() for clamp in ("before_silu", "after_silu"))
     assert torch.any((pre - post).abs() > 2e-3 + 2e-2 * pre.abs()), (
         "Clamp fixture cannot distinguish clipping the raw gate from clipping SiLU(gate)")
+
+
+def _check_weighted_training(parameters: PowLUParameters | SiTUGLUParameters, mode: str,
+                             rank: int, world: int, device: torch.device) -> dict:
+    """Accumulate two independently routed dense microbatches, then freeze both weight tensors."""
+    weights = _weights(2 * world)
+    layer = _MegaMoeExperts(
+        hidden_size=_HIDDEN, intermediate_size=_INTERMEDIATE, num_experts=world * 2,
+        top_k=2, ep_group=dist.group.WORLD, activation=parameters,
+        numerics_options=MegaMoeNumericsOptions(apply_probs_before_fc2=True),
+        tuning_options=MegaMoeTuningOptions(dispatch_mode=mode),
+    ).to(device=device, dtype=torch.bfloat16)
+    owned = slice(rank * 2, (rank + 1) * 2)
+    reports = []
+    try:
+        with torch.no_grad():
+            for target, value in zip((layer.gate_up_weight, layer.down_weight), weights):
+                target.copy_(value[owned])
+        accumulated = None
+        for index, size in enumerate((37, 131, 65)):
+            frozen = index == 2
+            if frozen:
+                layer.zero_grad(set_to_none=True)
+                layer.requires_grad_(False)
+            lengths = [size + i for i in range(world)]
+            batch = _inputs(lengths, 2 * world, 2)
+            expected = _rounded_oracle(weights, batch, before_fc2=True, parameters=parameters)
+            hidden, probs, output, upstream = _forward(layer, batch, rank, device)
+            output.backward(upstream)
+            start = sum(lengths[:rank])
+            region = slice(start, start + lengths[rank])
+            errors = {key: _assert_close(key, actual, ref[region])
+                      for key, actual, ref in zip(("output", "input_grad", "route_grad"),
+                                                  (output, hidden.grad, probs.grad), expected[:3])}
+            if frozen:
+                assert layer.gate_up_weight.grad is None and layer.down_weight.grad is None
+            else:
+                gradients = [value[owned] for value in expected[3:]]
+                accumulated = (gradients if accumulated is None else
+                               [old + delta for old, delta in zip(accumulated, gradients)])
+                for key, actual, reference in zip(("gate_grad", "up_grad"), layer.gate_up_weight.grad.chunk(2, -1),
+                                                   accumulated[0].chunk(2, -1)):
+                    errors[key] = _assert_close(key, actual, reference)
+                errors["down_grad"] = _assert_close("down_grad", layer.down_weight.grad, accumulated[1])
+            reports.append({"tokens": lengths, "frozen": frozen, "errors": errors})
+    finally:
+        layer.close()
+    return {"activation": repr(parameters), "dispatch_mode": mode, "microbatches": reports}
+
+
+def test_powlu() -> None:
+    """Exercise nonuniform probabilities, empty experts, zero gates, tails and checkpoint replay."""
+    torch.set_num_threads(2)
+    local_rank = int(os.environ["LOCAL_RANK"])
+    torch.npu.set_device(local_rank)
+    dist.init_process_group("hccl")
+    rank, world = dist.get_rank(), dist.get_world_size()
+    device = torch.device("npu", local_rank)
+    start_shmem_lifetime()
+    weights, inputs = _numerical_mode_fixture(world)
+    for state in inputs[0]:
+        state[::7, 0] = 0
+        state[1::7, 0] = 2 ** -15
+    records = []
+    try:
+        if query_npu_arch(local_rank) != 2201:
+            write_evidence({"rank": rank, "status": "unsupported"})
+            return
+        for power in (1.0, 2.0, 2.5, 3.5, 7.0):
+            parameters = PowLUParameters(power_adaptive_m=power)
+            for mode, layout, dtype in (("push", "EIO", torch.float32), ("pull", "EOI", torch.bfloat16)):
+                batch = (inputs[0], inputs[1], [p.to(dtype) for p in inputs[2]], inputs[3])
+                expected = _rounded_oracle(weights, batch, before_fc2=True, parameters=parameters)
+                layer = _MegaMoeExperts(
+                    hidden_size=_HIDDEN, intermediate_size=_INTERMEDIATE, num_experts=world * 2,
+                    top_k=2, ep_group=dist.group.WORLD, expert_weight_layout=layout,
+                    activation=parameters,
+                    tuning_options=MegaMoeTuningOptions(dispatch_mode=mode),
+                ).to(device=device, dtype=torch.bfloat16)
+                try:
+                    with torch.no_grad():
+                        for target, value in zip((layer.gate_up_weight, layer.down_weight), weights):
+                            local = value[rank * 2:(rank + 1) * 2]
+                            target.copy_(local if layout == "EIO" else local.transpose(1, 2))
+                    if layout == "EOI":
+                        expected = (*expected[:3], expected[3].transpose(1, 2), expected[4].transpose(1, 2))
+                    checks = [_check_numerical_mode(layer, batch, expected, rank, device, replay=replay)
+                              for replay in (False, True)]
+                    records.append({"m": power, "dispatch_mode": mode, "layout": layout,
+                                    "probability_dtype": str(dtype), "checks": checks})
+                finally:
+                    layer.close()
+        training = [_check_weighted_training(PowLUParameters(power_adaptive_m=m), mode, rank, world, device)
+                    for m, mode in ((2.5, "push"), (3.5, "pull"))]
+        # SiTUGLU shares the dispatcher but retains its original BF16 rounding boundary.
+        situ = _check_weighted_training(SiTUGLUParameters(beta=4.0), "push", rank, world, device)
+        write_evidence({"status": "passed", "cases": records, "training": training, "situ_control": situ})
+    finally:
+        dist.destroy_process_group()
 
 
 def test_numerical_modes() -> None:

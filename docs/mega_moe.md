@@ -275,6 +275,29 @@ Token Wave 调用也可采 Wave 事件。采集范围和限制见[诊断指南](
 
 SiTUGLU 使用 BF16，且 I 须为 16 的倍数。
 
+#### PowLU 加权激活
+
+`from hyper_multicore import PowLUParameters` 后，向现有 `activation` 参数传入
+`PowLUParameters(power_adaptive_m=2.5)`。m 必填，可取 1、2、2.5、3.5 或 7。
+适用于 Atlas A3系列产品的 BF16 路由专家。设备端使用 `NPU_ARCH=2201` 分支。路由权重支持 FP32 和 BF16，归约使用 FP32，回传梯度恢复为原始路由权重类型。
+
+```python
+from hyper_multicore import MegaMoeExperts, PowLUParameters
+
+experts = MegaMoeExperts(
+    hidden_size=512, intermediate_size=128, num_experts=4, top_k=2,
+    ep_group=ep_group, precision="bf16",
+    activation=PowLUParameters(power_adaptive_m=2.5),
+)
+output = experts(hidden_states, topk_ids, topk_weights, expert_weights=(gate_up_weight, down_weight))
+```
+
+省略 `numerics_options` 时，PowLU 自动启用 FC2 前加权。显式传入该对象时须设置
+`apply_probs_before_fc2=True`。在 FP32 中完成门函数、up 分支相乘与路由加权，再将加权结果舍入到 BF16。
+反向使用保存的加权激活计算 FC2 权重梯度。门函数与未加权的乘积在反向任务内部按块重算。
+有效槽位即使概率为零也会计算路由梯度，输入 ID 必须遵循上文的有效专家编号约定。
+支持 Torch 非重入 checkpoint。该配置不支持 BF16 选择性重计算、融合共享专家或 MXFP8。
+
 ### 按专家顺序归并
 
 当参考实现按逻辑专家 ID 稳定排序、在 FC2 前加权，前向用确定性 FP32 `scatter_add_` 恢复输出，
@@ -324,7 +347,7 @@ activation = torch.nn.functional.silu(gate).clamp(max=L) * up.clamp(-L, L)
 这里的 after 指 SiLU 之后，不是对完整 SwiGLU 乘积截断。两者定义不同的函数和梯度；
 backward 和重算使用对应的 clamp 位置。`activation.clamp_limit=None` 时两种位置都走不截断路径。
 
-BF16 专家计算开启 `apply_probs_before_fc2=True` 时保留两处 BF16 舍入：先将 SwiGLU 激活写为 BF16，
+BF16 SwiGLU 开启 `apply_probs_before_fc2=True` 时保留两处 BF16 舍入：先将 SwiGLU 激活写为 BF16，
 再以 FP32 乘对应路由概率，舍入为 BF16 后供 FC2 使用。其顺序可写成：
 
 ```python

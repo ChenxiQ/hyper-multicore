@@ -90,13 +90,29 @@ class SiTUGLUParameters:
                 raise ValueError(f"SiTUGLU {name} and its reciprocal must be normal FP32 values")
 
 
+@dataclass(frozen=True, kw_only=True)
+class PowLUParameters:
+    """Weighted BF16 PowLU with a fixed, non-trainable exponent parameter."""
+
+    power_adaptive_m: float
+
+    def __post_init__(self) -> None:
+        value = self.power_adaptive_m
+        if not _is_finite_number(value) or value not in (1.0, 2.0, 2.5, 3.5, 7.0):
+            raise ValueError("PowLU power_adaptive_m must be one of 1, 2, 2.5, 3.5, 7")
+
+
+ActivationParameters = SwiGLUParameters | SiTUGLUParameters | PowLUParameters
+
+
 @dataclass(frozen=True)
 class MegaMoeNumericsOptions:
     """Probability placement, token reduction and partial weight-gradient precision.
 
-    Numerical choices are fixed for the executor. Before-FC2 weighting rounds
-    activations to BF16, multiplies FP32 probabilities, then rounds to BF16
-    again. Activation-specific parameters belong to the activation object.
+    Numerical choices are fixed for the executor. Before-FC2 weighting
+    rounds SwiGLU and SiTUGLU to BF16 before multiplying FP32 probabilities.
+    PowLU multiplies in FP32 and rounds only the weighted result to BF16.
+    Activation-specific parameters belong to the activation object.
     For A3 BF16 HotReplica, None or "native" always uses BF16 split-expert
     partials; "float32" always uses FP32 partials. Both merge in FP32 and
     preserve the final parameter gradient dtype.

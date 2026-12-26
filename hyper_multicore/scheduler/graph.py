@@ -43,6 +43,8 @@ class OpType(Enum):
     SWIGLU_GRAD = "swiglu_grad"
     SITU_GLU = "situ_glu"
     SITU_GLU_GRAD = "situ_glu_grad"
+    POWLU = "powlu"
+    POWLU_GRAD = "powlu_grad"
     MHC_POST    = "mhc_post"
     MHC_NORM_CAST = "mhc_norm_cast"
     MHC_PROJECTION = "mhc_projection"

@@ -150,9 +150,10 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
         ExecuteMoeShmemGetMem<DTYPE_DISPATCH_TARGET>(task_desc, input_list, input_list[TILING_IDX]);
 #endif
         break;
+      case TaskType::TASK_POWLU_GRAD:
       case TaskType::TASK_SITU_GLU_GRAD:
       case TaskType::TASK_SWI_GLU_GRAD:
-        ExecuteActivationGrad(task_desc);
+        ActivationDispatcher::Run<true>(*this, task_desc, input_list, this->runtimeConfigPtr, input_list[TILING_IDX]);
         break;
       default:
         break;
@@ -160,6 +161,7 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
   }
 
  private:
+  friend struct ActivationDispatcher;
   const __gm__ MulticoreMoE::ReplicaLaunch *replica_launch_ = nullptr;
   CycleTraceRecorder *replica_trace_ = nullptr;
   const __gm__ MulticoreMoE::ReplicaGradientBandRecord *gradient_bands_[2] = {nullptr, nullptr};
@@ -185,26 +187,6 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
       AscendC::DataCacheCleanAndInvalid<uint8_t, AscendC::CacheLine::SINGLE_CACHE_LINE,
                                         AscendC::DcciDst::CACHELINE_OUT>(global[i]);
       __asm__ __volatile__("");
-    }
-  }
-
-  __aicore__ inline void ExecuteActivationGrad(const TaskDesc &task) {
-    if (!IsSituGluTask(task) && !task.inputs[0].dynamic_shape && !task.outputs[0].dynamic_shape) return;
-    const auto range = GetActivationRows(task, task.inputs[0], input_list, this->runtimeConfigPtr);
-    for (int64_t row = range.first; row < range.end; row += range.stride) {
-      const int64_t rows = range.end - row < task.task_split_value ? range.end - row : task.task_split_value;
-      GM_ADDR tiling = input_list[task.tiling_data_position] + task.tiling_data_offset;
-      if (!IsSituGluTask(task) && rows < task.task_split_value) {
-        tiling = input_list[task.tiling_data_position] + 80 * (AscendC::GetBlockIdx() + 1);
-        auto *tail = reinterpret_cast<__gm__ SwiGluTilingData *>(tiling);
-        tail->rowLen = rows;
-        tail->baseRowLen = rows < SWIGLU_DYNAMIC_TAIL_BASE_ROW_LIMIT ? rows : SWIGLU_DYNAMIC_TAIL_BASE_ROW_LIMIT;
-        cacheWriteThrough(tiling + SWIGLU_DYNAMIC_FIELDS_OFFSET, SWIGLU_DYNAMIC_FIELDS_BYTES);
-        PipeBarrier<PIPE_ALL>();
-      }
-      RunActivationTile(task, row, rows, ActivationOperand(input_list, task.inputs[0], row),
-                        ActivationOperand(input_list, task.inputs[1], row),
-                        ActivationOperand(input_list, task.outputs[0], row), tiling);
     }
   }
 

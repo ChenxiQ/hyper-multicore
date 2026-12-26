@@ -192,6 +192,9 @@ python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_level0_precision -v
 
 # 双卡 MoE 数值模式：概率前后位置 × 三种 clamp 配置。
 python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_numerical_modes -v -s
+
+# Atlas A3系列产品双卡，PowLU 路由加权、全梯度、checkpoint、累积和冻结专家。
+python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_powlu -v -s
 ```
 
 参数化用例的具体 ID 以 collect 输出为准。复制该 ID 并加引号，可以只运行其中一项。

@@ -18,7 +18,7 @@ from typing import Any
 
 from hyper_multicore.tasks.gmm import GroupedMatmulTaskMode
 from hyper_multicore.tasks.alltoall import ShmemTaskPartition, ShmemTransferEngine, ShmemTransferOptions
-from hyper_multicore.scheduler.config import ACTIVATION_TASKS, SITU_TASKS, TaskType
+from hyper_multicore.scheduler.config import ACTIVATION_TASKS, POWLU_TASKS, SITU_TASKS, TaskType
 from hyper_multicore.tasks.activation import SwiGluClampPosition, ActivationTaskIteration
 from .probability_abi import PROBABILITY_POSITION_BACKWARD, PROBABILITY_POSITION_FORWARD, ProbabilityLayout
 
@@ -46,7 +46,9 @@ _GMM_MODES = frozenset(GroupedMatmulTaskMode)
 _ACTIVATION_PORT = {TaskType.TASK_SWI_GLU: PROBABILITY_POSITION_FORWARD,
                     TaskType.TASK_SWI_GLU_GRAD: PROBABILITY_POSITION_BACKWARD,
                     TaskType.TASK_SITU_GLU: PROBABILITY_POSITION_FORWARD,
-                    TaskType.TASK_SITU_GLU_GRAD: PROBABILITY_POSITION_BACKWARD}
+                    TaskType.TASK_SITU_GLU_GRAD: PROBABILITY_POSITION_BACKWARD,
+                    TaskType.TASK_POWLU: PROBABILITY_POSITION_FORWARD,
+                    TaskType.TASK_POWLU_GRAD: PROBABILITY_POSITION_BACKWARD}
 
 
 def activation_weighting(task: Any) -> MegaMoeActivationWeighting:
@@ -63,8 +65,35 @@ def transport_payload(task: Any) -> MegaMoeTransportPayload:
     return MegaMoeTransportPayload(task.extra_value_1 & 12)
 
 
+def _validate_powlu(task: Any) -> None:
+    """Check the BF16 projection pair and the read-only parameter record."""
+    forward = task.task_type == TaskType.TASK_POWLU
+    if task.extra_value_0 or task.extra_value_1 & SwiGluClampPosition.AFTER_SILU:
+        raise ValueError("PowLU cannot carry clipping options")
+    if activation_weighting(task) != MegaMoeActivationWeighting.BEFORE_FC2:
+        raise ValueError("PowLU requires weighting before FC2")
+    if task.tiling_data_position != (18 if forward else 24) or task.tiling_data_offset:
+        raise ValueError("invalid PowLU tiling location")
+    projection = task.inputs[0 if forward else 1]
+    activation = task.outputs[0] if forward else task.inputs[0]
+    width = activation.dim[1]
+    if width <= 0 or projection.dim[1] != 2 * width or projection.data_type != 2 or activation.data_type != 2:
+        raise ValueError("PowLU expects BF16 projection and activation widths 2I and I")
+    if forward:
+        if (projection.input_position, activation.input_position) != (7, 8):
+            raise ValueError("invalid PowLU input or output port")
+    else:
+        gradient = task.outputs[0]
+        if (activation.input_position, projection.input_position, gradient.input_position) != (8, 9, 10):
+            raise ValueError("invalid PowLUGrad input or output port")
+        if gradient.data_type != 2 or gradient.dim[1] != 2 * width:
+            raise ValueError("PowLUGrad expects a BF16 gradient of width 2I")
+
+
 def _activation_options(task: Any) -> bool:
     """Validate activation task options and return whether routing weights are applied before FC2."""
+    if task.task_type in POWLU_TASKS:
+        _validate_powlu(task)
     if task.task_type in SITU_TASKS:
         if task.extra_value_0 or task.extra_value_1 & SwiGluClampPosition.AFTER_SILU:
             raise ValueError("SiTUGLU cannot carry clipping options")

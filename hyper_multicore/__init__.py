@@ -17,7 +17,7 @@
 from typing import TYPE_CHECKING, Any
 
 from hyper_multicore.modules.mega_moe.numerics import (
-    MegaMoeNumericsOptions, SiTUGLUParameters, SwiGLUParameters,
+    MegaMoeNumericsOptions, PowLUParameters, SiTUGLUParameters, SwiGLUParameters,
 )
 from hyper_multicore.modules.mega_moe.recompute import MegaMoeRecomputeOptions
 from hyper_multicore.diagnostics import (
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from hyper_multicore.modules.mega_moe.module import MegaMoeExperts
 
 __all__ = [
-    "SiTUGLUParameters", "SwiGLUParameters",
+    "PowLUParameters", "SiTUGLUParameters", "SwiGLUParameters",
     "MegaGate", "MegaMhc", "MegaMoeExperts", "MegaMoeNumericsOptions", "MegaMoeRecomputeOptions",
     "MegaKernelDiagnostics",
     "prepare_mega_kernel_diagnostics", "validate_mega_kernel_diagnostic_contract",

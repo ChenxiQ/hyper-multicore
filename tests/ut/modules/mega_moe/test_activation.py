@@ -22,7 +22,10 @@ from unittest.mock import patch
 
 import torch
 
-from hyper_multicore import MegaMoeExperts, MegaMoeNumericsOptions, SiTUGLUParameters, SwiGLUParameters
+from hyper_multicore import (
+    MegaMoeExperts, MegaMoeNumericsOptions, MegaMoeRecomputeOptions,
+    PowLUParameters, SiTUGLUParameters, SwiGLUParameters,
+)
 from hyper_multicore.modules import module as multicore_module
 from hyper_multicore.modules.mega_moe import spec as mega_moe_spec
 
@@ -35,7 +38,7 @@ class TestActivation(TestCase):
 
     def test_parameters_are_immutable_picklable_and_replaceable(self):
         """Keep activation configs immutable and usable in resource manifests."""
-        for parameters in (SwiGLUParameters(), SiTUGLUParameters(beta=7.0)):
+        for parameters in (SwiGLUParameters(), SiTUGLUParameters(beta=7.0), PowLUParameters(power_adaptive_m=2.5)):
             self.assertEqual(pickle.loads(pickle.dumps(parameters)), parameters)
             self.assertEqual(hash(replace(parameters)), hash(parameters))
             with self.assertRaises(FrozenInstanceError):
@@ -47,6 +50,29 @@ class TestActivation(TestCase):
             SwiGLUParameters(1.0)  # pylint: disable=too-many-function-args
         with self.assertRaises(TypeError):
             SiTUGLUParameters()  # pylint: disable=missing-kwoa
+
+    def test_powlu_config(self):
+        """PowLU binds FP32 weighting before FC2 and keeps m in the resource identity."""
+        for value in (False, True, None, "1", 0, -1, 3, float("inf"), float("nan")):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "power_adaptive_m"):
+                PowLUParameters(power_adaptive_m=value)
+        layers = []
+        for m in (2.5, 2.5, 3.5):
+            layer = MegaMoeExperts(**_EXPERT_OPTIONS, activation=PowLUParameters(power_adaptive_m=m))
+            self.addCleanup(layer.close)
+            self.assertTrue(layer.apply_probs_before_fc2)
+            layers.append(layer)
+        with self.assertRaisesRegex(ValueError, "identical configuration"):
+            MegaMoeExperts.share_execution_resources(layers)
+        MegaMoeExperts.share_execution_resources(layers[:2])
+        for options, message in (
+            (dict(precision="mxfp8"), "BF16"),
+            (dict(shared_intermediate_size=16), "shared expert"),
+            (dict(numerics_options=MegaMoeNumericsOptions(apply_probs_before_fc2=False)), "before_fc2"),
+            (dict(recompute_options=MegaMoeRecomputeOptions(activation=True)), "recomputation"),
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
+                MegaMoeExperts(**_EXPERT_OPTIONS, activation=layers[0].activation, **options)
 
     def test_parameter_boundaries(self):
         """Check SiTUGLU beta limits and the disabled linear branch."""

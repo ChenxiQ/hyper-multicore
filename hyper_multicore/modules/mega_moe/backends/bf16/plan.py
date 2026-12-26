@@ -56,6 +56,7 @@ from hyper_multicore.scheduler.graph import ComputeGraph
 from hyper_multicore.tasks.gmm import GroupedMatmulTaskMode
 
 from ...diagnostics import REPLICA_TRACE_STAGES, _mega_moe_owner_options, _adapt_mega_moe_diagnostic_graph
+from ...numerics import PowLUParameters
 from ...probability import (
     PROBABILITY_POSITION_FORWARD, PROBABILITY_POSITION_BACKWARD,
 )
@@ -183,6 +184,11 @@ def _build_runtime_artifacts(
     replica_pipeline: bool = False, reserve_merge_workers: bool = False,
 ) -> tuple[Any, Any, Any, Any]:
     """Build forward/backward graphs and their serialized RuntimeConfig objects."""
+    if isinstance(spec.activation_parameters, PowLUParameters):
+        if spec.architecture != 2201 or spec.precision != "bf16" or not spec.apply_probs_before_fc2:
+            raise ValueError("PowLU requires NPU_ARCH=2201, BF16 and apply_probs_before_fc2=True")
+        if spec.recompute.activation:
+            raise ValueError("BF16 PowLU currently requires saved activations")
     explicit_queues = _uses_explicit_queues(spec)
     task_values = _build_task_values(spec)
     dispatch_split, combine_split = _communication_splits(spec, explicit_queues)

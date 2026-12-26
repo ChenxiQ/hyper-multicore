@@ -14,7 +14,7 @@ PyTorch 接口；各特性的原理、用法和限制由对应文档说明。
 | 采集任务时间线 | `profiler.profile()` | [诊断指南](../docs/diagnostics.md#采集任务时间线) |
 | 采集调用或任务边界的张量 | `dumper.dump()` | [诊断指南](../docs/diagnostics.md#采集张量快照) |
 
-MegaMoE 的激活配置使用 `SwiGLUParameters` / `SiTUGLUParameters`，通用数值配置使用 `MegaMoeNumericsOptions`，字段与用法见[数值配置](../docs/mega_moe.md#模型数学与数值语义)。
+MegaMoE 的激活配置使用 `SwiGLUParameters`、`SiTUGLUParameters` 或 `PowLUParameters`。通用数值配置使用 `MegaMoeNumericsOptions`，字段与用法见[数值配置](../docs/mega_moe.md#模型数学与数值语义)。
 各接口的精度支持和诊断能力见对应特性文档。
 
 应用通过公共入口导入：

@@ -23,6 +23,8 @@ import unittest
 from pathlib import Path
 
 import hyper_multicore
+from hyper_multicore.modules.mega_moe.backends.bf16.plan import _build_runtime_artifacts
+from hyper_multicore.modules.mega_moe.spec import MegaMoeSpec
 from hyper_multicore.diagnostics.common.runtime import DeviceDiagnosticMode
 from hyper_multicore.tasks.gmm import GroupedMatmulTaskMode
 from hyper_multicore.tasks.alltoall import ShmemTaskPartition
@@ -307,6 +309,38 @@ class TestRuntimeCppReader(unittest.TestCase):
                         valid = False
                     with self.subTest(kind=kind, flags=flags, stride=stride):
                         self.assertEqual(self.reader.valid_moe_task(ctypes.byref(task), position), valid)
+
+    def test_powlu_task_validation_matches_cpp(self) -> None:
+        """Read actual generated descriptors and reject malformed PowLU records on both sides."""
+        self.reader.valid_moe_task.argtypes = [ctypes.POINTER(TaskDescC), ctypes.c_uint32]
+        self.reader.valid_moe_task.restype = ctypes.c_bool
+        spec = MegaMoeSpec(256, 128, 512, 12, 2, 1.25, 640, 4, None, 0, 20,
+                           activation_parameters=hyper_multicore.PowLUParameters(power_adaptive_m=2.5),
+                           apply_probs_before_fc2=True)
+        _, fc, _, bc = _build_runtime_artifacts(spec)
+        for cfg, kind, port in ((fc, TaskType.TASK_POWLU, 16), (bc, TaskType.TASK_POWLU_GRAD, 25)):
+            task = next(t for t in cfg.all_tasks if t.task_type == kind)
+            self.assertFalse(self.reader.valid_moe_task(ctypes.byref(task), 25 if port == 16 else 16))
+            for flags in range(16):
+                task.extra_value_1 = flags
+                self.assertEqual(self.reader.valid_moe_task(ctypes.byref(task), port), flags in (4, 6))
+                if flags in (4, 6):
+                    validate_task_options(task)
+                else:
+                    with self.assertRaises(ValueError):
+                        validate_task_options(task)
+            task.extra_value_1 = 4
+            for obj, field, invalid in (
+                (task, "extra_value_0", 1), (task, "tiling_data_position", 0), (task, "tiling_data_offset", 4),
+                (task.inputs[0], "input_position", 0), (task.outputs[0], "data_type", 4),
+                (task.outputs[1], "input_position", 0), (task, "num_outputs", 1),
+            ):
+                original = getattr(obj, field)
+                setattr(obj, field, invalid)
+                self.assertFalse(self.reader.valid_moe_task(ctypes.byref(task), port))
+                with self.assertRaises(ValueError):
+                    validate_task_options(task)
+                setattr(obj, field, original)
 
     def test_probability_layout_matches_cpp(self) -> None:
         """Read scalar plane units and parameter ports from the production native ABI."""
@@ -595,9 +629,9 @@ class TestRuntimeCppReader(unittest.TestCase):
         # Bytes 40..47 now explicitly describe optional per-worker queues.
         data[48:RUNTIME_HEADER_BYTES] = bytes([255]) * (RUNTIME_HEADER_BYTES - 48)
         self.assertTrue(self.reader.valid_runtime(ctypes.create_string_buffer(bytes(data)), len(data), 4096))
-        struct.pack_into("<I", data, 36, 4)
+        struct.pack_into("<I", data, 36, 6)
         self.assertFalse(self.reader.valid_runtime(ctypes.create_string_buffer(bytes(data)), len(data), 4096))
-        for version in (0, 1, 2, 3):
+        for version in range(6):
             struct.pack_into("<I", data, 36, version)
             self.assertTrue(self.reader.valid_runtime(ctypes.create_string_buffer(bytes(data)), len(data), 4096))
 
@@ -623,7 +657,8 @@ class TestRuntimeCppReader(unittest.TestCase):
                 self.assertEqual(cfg.completion_event > 0, mode == "pull")
                 self.assertEqual(self.reader.read_ready_event(buffer), cfg.ready_event)
                 self.assertTrue(self.reader.valid_ready_runtime(buffer, len(data), event_bytes, ep_size))
-                for version, valid in ((2 + int(mode == "pull"), True), (4, False)):
+                pull = int(mode == "pull")
+                for version, valid in ((2 + pull, True), (4 + pull, True), (6, False)):
                     modified = bytearray(data)
                     struct.pack_into("<I", modified, RuntimeConfigC.protocol_version.offset, version)
                     self.assertEqual(self.reader.valid_ready_runtime(

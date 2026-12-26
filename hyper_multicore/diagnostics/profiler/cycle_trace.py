@@ -84,6 +84,8 @@ TASK_TYPE_NAMES = {
     106: "SwiGLUGrad",
     147: "SiTUGLU",
     148: "SiTUGLUGrad",
+    155: "PowLU",
+    156: "PowLUGrad",
     107: "MhcPost",
     108: "MhcNormCast",
     109: "MhcProjection",

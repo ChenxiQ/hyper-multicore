@@ -59,6 +59,27 @@ __aicore__ inline bool IsSituGluTask(const TaskDesc &task) {
   return task.task_type == TaskType::TASK_SITU_GLU || task.task_type == TaskType::TASK_SITU_GLU_GRAD;
 }
 
+__aicore__ inline bool IsPowLUTask(const TaskDesc &task) {
+  return task.task_type == TaskType::TASK_POWLU || task.task_type == TaskType::TASK_POWLU_GRAD;
+}
+
+__aicore__ inline bool IsPowLUTaskValid(const TaskDesc &task, uint32_t position) {
+  const bool forward = task.task_type == TaskType::TASK_POWLU;
+  if (position != (forward ? ProbabilityLayout::FORWARD_POSITION : ProbabilityLayout::BACKWARD_POSITION) ||
+      task.extra_value_0 != 0 ||
+      (task.extra_value_1 & ~static_cast<uint32_t>(SwiGluTaskIteration::PERSISTENT_LANES)) !=
+          static_cast<uint32_t>(MegaMoeActivationWeighting::BEFORE_FC2) ||
+      task.tiling_data_position != (forward ? 18U : 24U) || task.tiling_data_offset != 0 ||
+      !IsProbabilityOperandValid(task, true, forward ? 1U : 2U, position)) return false;
+  const auto &projection = task.inputs[forward ? 0 : 1];
+  const auto &activation = forward ? task.outputs[0] : task.inputs[0];
+  if (projection.input_position != (forward ? 7U : 9U) || activation.input_position != 8 ||
+      projection.data_type != 2 || activation.data_type != 2 || activation.dim[1] == 0 ||
+      projection.dim[1] != 2ULL * activation.dim[1]) return false;
+  return forward || (task.outputs[0].input_position == 10 && task.outputs[0].data_type == 2 &&
+                     task.outputs[0].dim[1] == projection.dim[1]);
+}
+
 __aicore__ inline bool IsActivationTaskOptionsValid(const TaskDesc &task, uint32_t probability_position) {
   constexpr uint32_t allowed = static_cast<uint32_t>(SwiGluTaskIteration::PERSISTENT_LANES) |
       static_cast<uint32_t>(SwiGluClampPosition::AFTER_SILU) |
@@ -96,6 +117,9 @@ __aicore__ inline bool IsMoeTaskOptionsValid(const TaskDesc &task, uint32_t prob
     case TaskType::TASK_GROUPED_MATMUL:
       return task.extra_value_1 <= static_cast<uint32_t>(GroupedMatmulTaskMode::BATCHED_READY) &&
              task.num_inputs == 3 && task.num_outputs == 1;
+    case TaskType::TASK_POWLU:
+    case TaskType::TASK_POWLU_GRAD:
+      return IsPowLUTaskValid(task, probability_position);
     case TaskType::TASK_SWI_GLU:
     case TaskType::TASK_SWI_GLU_GRAD:
     case TaskType::TASK_SITU_GLU:

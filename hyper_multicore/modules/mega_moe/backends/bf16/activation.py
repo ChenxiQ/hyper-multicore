@@ -17,8 +17,11 @@
 from __future__ import annotations
 
 import struct
+from functools import lru_cache
 
-from hyper_multicore.modules.mega_moe.numerics import SiTUGLUParameters, SwiGLUParameters
+import torch
+
+from hyper_multicore.modules.mega_moe.numerics import ActivationParameters, PowLUParameters, SiTUGLUParameters
 from hyper_multicore.scheduler.graph import OperatorNode, OpType, SplitSpec, TensorSpec
 from hyper_multicore.tasks.activation import ActivationFillConfig
 
@@ -27,12 +30,16 @@ from .forward.tiling_tables import get_swiglu_tiling_bytes
 
 
 def build_activation_node(
-    activation_parameters: SwiGLUParameters | SiTUGLUParameters, *, backward: bool,
+    activation_parameters: ActivationParameters, *, backward: bool,
     inputs: list[TensorSpec], outputs: list[TensorSpec], param_positions: list[int],
     split_value: int, tiling_position: int,
 ) -> OperatorNode:
     """Build the concrete BF16 operator node for the selected activation."""
-    if isinstance(activation_parameters, SiTUGLUParameters):
+    if isinstance(activation_parameters, PowLUParameters):
+        kind = OpType.POWLU_GRAD if backward else OpType.POWLU
+        label = "PowLU"
+        fill_config = ActivationFillConfig()
+    elif isinstance(activation_parameters, SiTUGLUParameters):
         kind = OpType.SITU_GLU_GRAD if backward else OpType.SITU_GLU
         label = "SiTUGLU"
         fill_config = ActivationFillConfig()
@@ -56,9 +63,28 @@ def build_activation_node(
     )
 
 
-def prepare_activation_tiling(parameters: SwiGLUParameters | SiTUGLUParameters, *, backward: bool,
+@lru_cache(maxsize=5)
+def _powlu_gradient_table(m: float) -> bytes:
+    """Pack the two FP32 planes used to compensate cancellation in the row dot product."""
+    # The BF16 grid covers magnitudes in [2^-18, 2^14). The negative half
+    # uses the other 4096 indices via a 2^32 scale in the device implementation.
+    bits = torch.arange((127 - 18) * 128, (127 + 14) * 128, device="cpu", dtype=torch.int32)
+    g = (bits << 16).view(torch.float32).double()
+    coeff = torch.empty(8192, device="cpu", dtype=torch.float64)
+    coeff[bits % 8192] = torch.exp((m / (1.0 + g.sqrt())) * g.log()) / (1.0 + (-g).exp())
+    coeff[(bits + 4096) % 8192] = -g / (1.0 + g.exp())
+    high = coeff.bfloat16().float()
+    return torch.cat((high, (coeff - high).float())).numpy().astype("<f4", copy=False).tobytes()
+
+
+def prepare_activation_tiling(parameters: ActivationParameters, *, backward: bool,
                               rows_per_task: int, intermediate_size: int, num_cube_cores: int) -> bytes:
     """Build the activation payload for the active workers in the online plan."""
+    if isinstance(parameters, PowLUParameters):
+        # Keep the optional table aligned to a 32-byte DMA block.
+        m = float(parameters.power_adaptive_m)
+        header = struct.pack("<f28x", m)
+        return header + _powlu_gradient_table(m) if backward else header
     if isinstance(parameters, SiTUGLUParameters):
         parameters.validate_bf16()
         if intermediate_size % 16:
