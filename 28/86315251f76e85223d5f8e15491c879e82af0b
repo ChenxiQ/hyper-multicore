@@ -1,0 +1,145 @@
+hyper_multicore/scheduler/graph.py
+  s_ba9643c90b5003::t_6c20816fc982b0 46-47
+hyper_multicore/modules/mega_moe/backends/bf16/activation.py
+  s_ba9643c90b5003::t_7032e7b7aad5bd 20,22-24,33,38-42,66-80,83-87
+hyper_multicore/__init__.py
+  s_ba9643c90b5003::t_7032e7b7aad5bd 20,33
+hyper_multicore/tasks/activation.py
+  s_ba9643c90b5003::t_6c20816fc982b0 25,37-38,119-122
+tests/torch/test_mega_moe.py
+  s_ba9643c90b5003::t_6f26bdc14a8ffe 74-75,81-82
+  s_ba9643c90b5003::t_52adfda0afef28 76-80
+  s_ba9643c90b5003::t_5626367bbcea32 72-73
+tests/README.md
+  s_ba9643c90b5003::t_88be7f6695843d 195-197
+hyper_multicore/ops/hyper_mega_moe/op_kernel/worker_kernel.cpp
+  s_ba9643c90b5003::t_fce2802e5e505c 88,91,115
+hyper_multicore/ops/common/mega_moe/task_options.h
+  s_ba9643c90b5003::t_f38ae366d7b26d 77-78
+  s_ba9643c90b5003::t_e91a255aee747f 62-68,72-76,79-82,120-122
+  s_ba9643c90b5003::t_f7ba364c4b23c9 69-71
+hyper_multicore/modules/mega_moe/spec.py
+  s_ba9643c90b5003::t_7032e7b7aad5bd 31,112,305-306
+docs/mega_moe.md
+  s_ba9643c90b5003::t_88be7f6695843d 278,282,284-294,296-299
+  s_ba9643c90b5003::t_3dd2fd4d067147 279-281,283,295,300,350
+hyper_multicore/ops/hyper_mega_moe_grad/op_kernel/worker_kernel.cpp
+  s_ba9643c90b5003::t_fce2802e5e505c 153,156,164
+hyper_multicore/scheduler/runtime.py
+  s_ba9643c90b5003::t_6c20816fc982b0 31,199-201
+tests/torch/_test_mega_moe_dynamic_tokens.py
+  s_ba9643c90b5003::t_6f26bdc14a8ffe 120-123,125,132,141,865-879,883,885-886,888-890,892-906,912-913
+  s_ba9643c90b5003::t_f3ade2eb3bb91c 819-822,825-840,842-861,863-864
+  s_ba9643c90b5003::t_52adfda0afef28 35-38,97,119,124,126-131,817-818,823-824,841,862,880-882,884,887,891,907-911
+  s_ba9643c90b5003::t_a841919bf1ad1e 914-915
+hyper_multicore/modules/mega_moe/backends/bf16/backward/graph.py
+  s_ba9643c90b5003::t_7032e7b7aad5bd 19,244
+tests/ut/modules/mega_moe/test_activation.py
+  s_ba9643c90b5003::t_3dd2fd4d067147 26-27
+  s_ba9643c90b5003::t_f7ba364c4b23c9 70
+  s_ba9643c90b5003::t_aa60f9a33fe1ad 25,28,41,54-69,71-75
+  s_ba9643c90b5003::t_361479fc0ac2ea 76
+tests/ut/modules/mega_moe/test_task_contracts.py
+  s_ba9643c90b5003::t_aa60f9a33fe1ad 34,91-161
+  s_ba9643c90b5003::t_401f2d59d275a0 162
+hyper_multicore/ops/common/mega_moe/activation.h
+  s_ba9643c90b5003::t_e91a255aee747f 22
+  s_ba9643c90b5003::t_fce2802e5e505c 11,87-137
+  s_ba9643c90b5003::t_b00f12bd3fdee6 138
+hyper_multicore/modules/mega_moe/backends/bf16/plan.py
+  s_ba9643c90b5003::t_e91a255aee747f 59
+  s_ba9643c90b5003::t_7032e7b7aad5bd 187-191
+hyper_multicore/ops/common/mega_moe/powlu/powlu_grad.hpp
+  s_ba9643c90b5003::t_0c974aee1797d8 24,29,41-42,44,53,83,92,114,128-132,150-156,161-170,175-193,195-196,202-210,212-213,242-245
+  s_ba9643c90b5003::t_49b3e4dab506bf 56-79,84,235-236,238-241,247-255,257,259-260
+  s_ba9643c90b5003::t_6082ae4ab990d4 80-82,85-91,93,95,97,99-100,105,111,116-118,120-125,157-160,171-174,197-201,211,214
+  s_ba9643c90b5003::t_c02f27cb4bf52a 94,96,98,102-104,106-110,112-113,115,237,246
+  s_ba9643c90b5003::t_a51208b8c69bd5 1-23,25-28,30-40,43,45-52,54-55,101,119,126-127,133-149,194,215-234,256,258,261-264
+hyper_multicore/modules/mega_moe/backends/bf16/backward/storage.py
+  s_ba9643c90b5003::t_3dd2fd4d067147 92-94,96,103-104,107-108
+  s_ba9643c90b5003::t_6c20816fc982b0 91
+hyper_multicore/modules/mega_moe/numerics.py
+  s_ba9643c90b5003::t_f7ba364c4b23c9 105
+  s_ba9643c90b5003::t_3dd2fd4d067147 114-115
+  s_ba9643c90b5003::t_7032e7b7aad5bd 93-104,106-107,112-113
+hyper_multicore/scheduler/config.py
+  s_ba9643c90b5003::t_6c20816fc982b0 45-46,122-123,127-143,529,549-550
+hyper_multicore/modules/mega_moe/module.py
+  s_ba9643c90b5003::t_f7ba364c4b23c9 32,96
+  s_ba9643c90b5003::t_7032e7b7aad5bd 33,92-93,97,167-173,513,624
+  s_ba9643c90b5003::t_88be7f6695843d 536
+hyper_multicore/diagnostics/profiler/cycle_trace.py
+  s_ba9643c90b5003::t_6c20816fc982b0 87-88
+tests/ut/scheduler/test_runtime_serialization.py
+  s_ba9643c90b5003::t_f38ae366d7b26d 26-27,313-322,324-344,660-661
+  s_ba9643c90b5003::t_e91a255aee747f 632,634
+  s_ba9643c90b5003::t_f7ba364c4b23c9 323
+hyper_multicore/README.md
+  s_ba9643c90b5003::t_88be7f6695843d 17
+hyper_multicore/ops/common/mega_moe/powlu/powlu.hpp
+  s_ba9643c90b5003::t_49b3e4dab506bf 12,18,20-22,52-53,55-58,63-70,72
+  s_ba9643c90b5003::t_0c974aee1797d8 11,16-17,19,33-36,38-39,41-42,46,59-62
+  s_ba9643c90b5003::t_6082ae4ab990d4 23-30,37,40
+  s_ba9643c90b5003::t_a51208b8c69bd5 1-10,14-15,31-32,43-45,47-51,71,73-77
+  s_ba9643c90b5003::t_c02f27cb4bf52a 13,54
+hyper_multicore/ops/common/mega_moe/powlu/adapter.h
+  s_ba9643c90b5003::t_f13d73a9e539cd 1-61
+hyper_multicore/modules/mega_moe/backends/bf16/forward/graph.py
+  s_ba9643c90b5003::t_7032e7b7aad5bd 19,181
+hyper_multicore/ops/common/mega_moe/powlu/powlu_common.hpp
+  s_ba9643c90b5003::t_a51208b8c69bd5 1-11,18-31,33,35-36,105,110-118,120-124,129-134,136-142,155-170,172-175
+  s_ba9643c90b5003::t_c02f27cb4bf52a 42-44,46-50,54,56,58-60,100-104,106-109,119,125-128,135,144
+  s_ba9643c90b5003::t_6082ae4ab990d4 64-65,70,87-99
+  s_ba9643c90b5003::t_0c974aee1797d8 12-17,32,34,37-41,45,51-53,55,57,61-63,66-69,71-86,143,145-154,171
+hyper_multicore/ops/runtime/runtime_config.hpp
+  s_ba9643c90b5003::t_e91a255aee747f 31-32,125-126
+hyper_multicore/modules/mega_moe/task_options.py
+  s_ba9643c90b5003::t_6c20816fc982b0 21,49-51,68-92,95-96
+docs/design/mega_moe_design.md
+  s_ba9643c90b5003::t_49b3e4dab506bf 89
+  s_ba9643c90b5003::t_3dd2fd4d067147 74-80,87
+  s_ba9643c90b5003::t_d5cd04c14efb02 90-91,96-97
+  s_ba9643c90b5003::t_23d8f6e57accbe 93-95
+  s_ba9643c90b5003::t_c02f27cb4bf52a 88,92,98
+  s_ba9643c90b5003::t_88be7f6695843d 73,81-86
+tests/ut/test_multicore_boundary.py
+  s_ba9643c90b5003::t_7032e7b7aad5bd 81,86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "2886315251f76e85223d5f8e15491c879e82af0b",
+  "prompts": {},
+  "sessions": {
+    "s_ba9643c90b5003": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0cf-c7a4-7152-94d2-c5a153fb4b5d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Chenxi Qian <qcx02367502@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0c974aee1797d8": 37,
+    "t_23d8f6e57accbe": 39,
+    "t_3dd2fd4d067147": 30,
+    "t_49b3e4dab506bf": 35,
+    "t_52adfda0afef28": 32,
+    "t_6082ae4ab990d4": 39,
+    "t_6c20816fc982b0": 30,
+    "t_6f26bdc14a8ffe": 31,
+    "t_7032e7b7aad5bd": 30,
+    "t_88be7f6695843d": 32,
+    "t_a51208b8c69bd5": 31,
+    "t_aa60f9a33fe1ad": 30,
+    "t_c02f27cb4bf52a": 34,
+    "t_d5cd04c14efb02": 37,
+    "t_e91a255aee747f": 30,
+    "t_f13d73a9e539cd": 31,
+    "t_f38ae366d7b26d": 30,
+    "t_f3ade2eb3bb91c": 32,
+    "t_f7ba364c4b23c9": 30,
+    "t_fce2802e5e505c": 31
+  }
+}
