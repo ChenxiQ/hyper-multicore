@@ -67,7 +67,7 @@ combine 需要 dX。实际并行度还取决于任务填充、任务依赖事件
 
 公开 `activation` 在构造时确定，内部以不可变 `activation_parameters` 经资源配置传入 spec 和 plan。
 [BF16 激活模块](../../hyper_multicore/modules/mega_moe/backends/bf16/activation.py) 负责前后向节点构建和在线 tiling，现有 DAG 继续连接相同的张量端口。
-BF16 worker 使用对应的上游激活内核。SiTUGLU 前反向任务通过各自的激活 tiling 读取两个 FP32 参数，动态尾块只调整任务内的实际行数。
+BF16 worker 对 SwiGLU 和 SiTUGLU 使用上游激活内核，对 PowLU 复用[独立算子](../powlu.md)的设备计算类。SiTUGLU 前反向任务通过各自的激活 tiling 读取两个 FP32 参数，动态尾块只调整任务内的实际行数。
 EP 配置一致性检查比较激活参数，反向保留对应前向的 plan。
 
 PowLU 使用前向任务 155、反向任务 156，保留 activation 别名和原有的专家行分块。
@@ -77,7 +77,7 @@ PowLU 使用前向任务 155、反向任务 156，保留 activation 别名和原
 
 PowLU 的只读 tiling 位于前向端口 18 和反向端口 24。前 32 字节由小端 FP32 的 m 和 28 字节零填充组成。
 反向从偏移 32 开始依次存储 8192 个 FP32 高位系数和 8192 个 FP32 残差系数，合计 65,568 字节。
-高位按 BF16 舍入，残差由 FP64 门值减去高位得到。按 m 缓存不可变的主机字节，张量随 plan 持有。
+高位按 BF16 舍入，残差由 FP64 门值减去高位得到。按 m 缓存主机系数，打包后的设备张量随 plan 持有。
 
 [激活分发器](../../hyper_multicore/ops/common/mega_moe/activation.h) 在前反向共用同一套专家行分块和尾块处理。
 只有 SwiGLU 更新可写尾块记录。SiTUGLU 和 SwiGLU 继续使用原有的分步加权路径。
@@ -85,13 +85,13 @@ PowLU 的只读 tiling 位于前向端口 18 和反向端口 24。前 32 字节�
 调用设备计算类的 `Process(0, 1)`，避免再次按全局核编号分片。每个非空区间创建局部 TPipe，退出前完成所有流水线操作。
 前向将 FP32 加权结果写为 BF16，反向直接从原始 FC2 输入梯度和未加权激活计算路由梯度，跳过通用概率处理。
 
-在 Atlas A3系列产品上，[PowLU 计算块](../../hyper_multicore/ops/common/mega_moe/powlu/powlu_common.hpp)
+在 Atlas A3系列产品上，[PowLU 计算块](../../hyper_multicore/ops/common/powlu/powlu_common.hpp)
 在同一任务内合并连续行。当中间维度 I 是 64 的倍数且不超过 2048 时，
 前向每批最多处理 `min(16, floor(5120 / I))` 行，反向每批最多处理 `min(16, floor(2560 / I))` 行。
 I=1280 时前向最多四行，反向最多两行。尾批只搬运有效行。
 其余宽度走逐行路径，跨块复用该行概率，每块最多 2048 个元素。批处理保留外层任务边界与完成协议。
 
-[反向计算](../../hyper_multicore/ops/common/mega_moe/powlu/powlu_grad.hpp)按门控值的符号将查表索引映射到两个区间，
+[反向计算](../../hyper_multicore/ops/common/powlu/powlu_grad.hpp)按门控值的符号将查表索引映射到两个区间，
 表外值回退到解析计算。各行共享只读系数表，分别确定缩放量并归约 dp。
 合并行时每 64 个元素求一次最大值和主值部分和，按批计算残差与补偿，残差保留逐行 ReduceSum 的累加顺序。
 输入与输出缓冲区分开，覆盖输出区之前以及任务返回之前等待写回完成。

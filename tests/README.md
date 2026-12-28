@@ -184,6 +184,8 @@ python -m pytest tests/torch/test_mega_moe.py --collect-only -q
 ```bash
 # 单卡 Gate 正反向。
 export ASCEND_RT_VISIBLE_DEVICES=0
+python -m pytest tests/ut/modules/powlu -q
+python -m pytest tests/torch/test_powlu.py -v -s
 python -m pytest tests/torch/test_mega_gate.py::test_mega_gate_basic_parity -v -s
 
 # 双卡 MoE 精度。

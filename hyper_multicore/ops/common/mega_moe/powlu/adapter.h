@@ -6,8 +6,8 @@
 #include "../task_options.h"
 
 #if defined(__NPU_ARCH__) && __NPU_ARCH__ == 2201 && !defined(__DAV_CUBE__)
-#include "powlu.hpp"
-#include "powlu_grad.hpp"
+#include "../../powlu/powlu.hpp"
+#include "../../powlu/powlu_grad.hpp"
 #endif
 
 namespace MulticoreRuntime {

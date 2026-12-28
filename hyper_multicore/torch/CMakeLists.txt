@@ -110,7 +110,27 @@ foreach(utility_arch IN LISTS HP_MULTICORE_NPU_ARCHS)
     list(APPEND UTILITY_OBJECTS "${utility_object}")
 endforeach()
 
+# The standalone entries instantiate the same device classes as the BF16 worker.
+# Keep auto-sync enabled as in the validated standalone build.
+set(POWLU_OBJECTS)
+if("2201" IN_LIST HP_MULTICORE_NPU_ARCHS)
+    set(powlu_ops "${CMAKE_CURRENT_LIST_DIR}/../ops")
+    foreach(op IN ITEMS powlu powlu_grad)
+        set(src "${powlu_ops}/hyper_${op}/op_kernel/${op}.asc")
+        set(obj "${CMAKE_CURRENT_BINARY_DIR}/${op}_2201.o")
+        add_custom_command(OUTPUT "${obj}"
+            COMMAND "${ASCEND_BISHENG}" -x asc --npu-arch=dav-2201 -std=c++17 -O3 -fPIC
+                "-I${powlu_ops}" -c "${src}" -o "${obj}"
+            DEPENDS "${src}" "${powlu_ops}/common/powlu/${op}.hpp"
+                "${powlu_ops}/common/powlu/powlu_common.hpp" VERBATIM)
+        set_source_files_properties("${obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+        list(APPEND POWLU_OBJECTS "${obj}")
+    endforeach()
+endif()
+
 add_library(hyper_multicore_torch SHARED
+    csrc/powlu.cpp
+    ${POWLU_OBJECTS}
     csrc/mega_moe_utilities.cpp
     ${UTILITY_OBJECTS}
     csrc/registration.cpp

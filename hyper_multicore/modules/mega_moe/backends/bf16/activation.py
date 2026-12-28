@@ -17,11 +17,9 @@
 from __future__ import annotations
 
 import struct
-from functools import lru_cache
-
-import torch
 
 from hyper_multicore.modules.mega_moe.numerics import ActivationParameters, PowLUParameters, SiTUGLUParameters
+from hyper_multicore.modules.powlu.coefficients import gradient_table
 from hyper_multicore.scheduler.graph import OperatorNode, OpType, SplitSpec, TensorSpec
 from hyper_multicore.tasks.activation import ActivationFillConfig
 
@@ -63,20 +61,6 @@ def build_activation_node(
     )
 
 
-@lru_cache(maxsize=5)
-def _powlu_gradient_table(m: float) -> bytes:
-    """Pack the two FP32 planes used to compensate cancellation in the row dot product."""
-    # The BF16 grid covers magnitudes in [2^-18, 2^14). The negative half
-    # uses the other 4096 indices via a 2^32 scale in the device implementation.
-    bits = torch.arange((127 - 18) * 128, (127 + 14) * 128, device="cpu", dtype=torch.int32)
-    g = (bits << 16).view(torch.float32).double()
-    coeff = torch.empty(8192, device="cpu", dtype=torch.float64)
-    coeff[bits % 8192] = torch.exp((m / (1.0 + g.sqrt())) * g.log()) / (1.0 + (-g).exp())
-    coeff[(bits + 4096) % 8192] = -g / (1.0 + g.exp())
-    high = coeff.bfloat16().float()
-    return torch.cat((high, (coeff - high).float())).numpy().astype("<f4", copy=False).tobytes()
-
-
 def prepare_activation_tiling(parameters: ActivationParameters, *, backward: bool,
                               rows_per_task: int, intermediate_size: int, num_cube_cores: int) -> bytes:
     """Build the activation payload for the active workers in the online plan."""
@@ -84,7 +68,9 @@ def prepare_activation_tiling(parameters: ActivationParameters, *, backward: boo
         # Keep the optional table aligned to a 32-byte DMA block.
         m = float(parameters.power_adaptive_m)
         header = struct.pack("<f28x", m)
-        return header + _powlu_gradient_table(m) if backward else header
+        if not backward:
+            return header
+        return header + gradient_table(m).numpy().astype("<f4", copy=False).tobytes()
     if isinstance(parameters, SiTUGLUParameters):
         parameters.validate_bf16()
         if intermediate_size % 16:

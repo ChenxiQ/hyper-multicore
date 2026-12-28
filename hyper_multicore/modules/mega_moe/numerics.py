@@ -19,6 +19,8 @@ import struct
 from dataclasses import dataclass
 from typing import Literal
 
+from hyper_multicore.modules.powlu.coefficients import validate_power
+
 
 def _is_finite_number(value: object) -> bool:
     """Accept integers and finite floats, excluding booleans."""
@@ -97,9 +99,7 @@ class PowLUParameters:
     power_adaptive_m: float
 
     def __post_init__(self) -> None:
-        value = self.power_adaptive_m
-        if not _is_finite_number(value) or value not in (1.0, 2.0, 2.5, 3.5, 7.0):
-            raise ValueError("PowLU power_adaptive_m must be one of 1, 2, 2.5, 3.5, 7")
+        validate_power(self.power_adaptive_m)
 
 
 ActivationParameters = SwiGLUParameters | SiTUGLUParameters | PowLUParameters
