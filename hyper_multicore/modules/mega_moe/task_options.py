@@ -74,6 +74,11 @@ def _validate_powlu(task: Any) -> None:
         raise ValueError("PowLU requires weighting before FC2")
     if task.tiling_data_position != (18 if forward else 24) or task.tiling_data_offset:
         raise ValueError("invalid PowLU tiling location")
+    _validate_powlu_operands(task, forward)
+
+
+def _validate_powlu_operands(task: Any, forward: bool) -> None:
+    """Match directional operand ports and the BF16 projection/activation widths."""
     projection = task.inputs[0 if forward else 1]
     activation = task.outputs[0] if forward else task.inputs[0]
     width = activation.dim[1]

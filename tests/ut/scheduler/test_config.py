@@ -18,10 +18,12 @@ import unittest
 
 from hyper_multicore._core_spec import DEFAULT_CORE_SPEC
 from hyper_multicore.scheduler.config import (
+    ACTIVATION_TASKS,
     ATOMIC_ADD_VALUE_LEN,
     MIN_EVENT_CAPACITY,
     TaskSplitValue,
     TaskType,
+    activation_protocol,
     align_event_capacity,
     configure_ready_handshake,
     event_workspace_bytes,
@@ -96,19 +98,23 @@ class TestValidateRuntimeConfig(unittest.TestCase):
         self.config.dynamic_data.dynamic_group_size = self.values.single_rank_expert_num
         self.config.task_num = 1
 
-    def test_accepts_valid_swiglu_task(self) -> None:
-        """Accept a task whose split arithmetic stays within grouped-list bounds."""
+    def test_activation_partition(self) -> None:
+        """Validate each activation direction and identify the failing descriptor."""
         task = self.config.all_tasks[0]
-        task.task_type = TaskType.TASK_SWI_GLU
-        task.task_index = 3
-        task.task_split_num = 4
-
-        validate_runtime_config(self.config, self.values, DEFAULT_CORE_SPEC.num_cube_cores)
+        for kind in ACTIVATION_TASKS:
+            with self.subTest(kind=kind):
+                self.config.protocol_version = activation_protocol(kind)
+                task.task_type = kind
+                task.task_index = 3
+                task.task_split_num = 4
+                validate_runtime_config(self.config, self.values, DEFAULT_CORE_SPEC.num_cube_cores)
+                task.task_split_num = 5
+                with self.assertRaisesRegex(ValueError, f"{kind.name} task 0 cannot be partitioned"):
+                    validate_runtime_config(self.config, self.values, DEFAULT_CORE_SPEC.num_cube_cores)
 
     def test_rejects_unsafe_task_arithmetic(self) -> None:
         """Reject zero divisors and task indices that can exceed device buffers."""
         cases = (
-            (TaskType.TASK_SWI_GLU, 0, 3, "cannot be partitioned"),
             (TaskType.TASK_GROUPED_MATMUL, 0, 47, "expected 48"),
             (TaskType.TASK_SHMEM_PUT_MEM_SIGNAL, 0, 3, "cannot be partitioned"),
             (TaskType.TASK_SHMEM_PUT_MEM_SIGNAL, 8, 8, "task_index/task_split_num"),

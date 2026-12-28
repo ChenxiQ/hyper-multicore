@@ -4,7 +4,8 @@
  * you may not use this file except in compliance with the License.
  */
 
-#pragma once
+#ifndef HYPER_MULTICORE_OPS_COMMON_MEGA_MOE_POWLU_ADAPTER_H_
+#define HYPER_MULTICORE_OPS_COMMON_MEGA_MOE_POWLU_ADAPTER_H_
 
 #include "kernel_operator.h"
 #include "../probability_workspace.h"
@@ -35,9 +36,8 @@ __aicore__ inline float ReadPowLUParameters(GM_ADDR record) {
 // Rows have already been distributed across task lanes. One physical worker
 // owns this whole interval. The FP32 probability plane is always contiguous.
 template <bool Backward>
-__aicore__ inline void RunPowLUTile(GM_ADDR input, GM_ADDR gradient, GM_ADDR output, GM_ADDR workspace,
-                                     int64_t stride, int64_t row, int64_t rows, int64_t width,
-                                     GM_ADDR record, float m) {
+__aicore__ inline void RunPowLUTile(GM_ADDR input, GM_ADDR gradient, GM_ADDR output, GM_ADDR workspace, int64_t stride,
+                                    int64_t row, int64_t rows, int64_t width, GM_ADDR record, float m) {
 #if defined(__NPU_ARCH__) && __NPU_ARCH__ == 2201 && !defined(__DAV_CUBE__)
   if (row < 0 || rows <= 0 || row > stride - rows) AscendC::Trap();
   GM_ADDR p = ProbabilityPlane(workspace, stride, ProbabilityLayout::RECEIVED) + row * sizeof(float);
@@ -58,3 +58,5 @@ __aicore__ inline void RunPowLUTile(GM_ADDR input, GM_ADDR gradient, GM_ADDR out
 #endif
 }
 }  // namespace MulticoreRuntime
+
+#endif  // HYPER_MULTICORE_OPS_COMMON_MEGA_MOE_POWLU_ADAPTER_H_

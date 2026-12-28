@@ -416,11 +416,11 @@ def _validate_task_bounds(task: TaskDescC, descriptor_index: int) -> None:
         )
 
 
-def _validate_swiglu_task(task: TaskDescC, descriptor_index: int, group_size: int) -> None:
-    """Validate SwiGLU expert partition arithmetic."""
+def _validate_activation_task(task: TaskDescC, descriptor_index: int, group_size: int) -> None:
+    """Validate expert partitioning for the selected activation in either direction."""
     if task.task_split_num < group_size or task.task_split_num % group_size:
         raise ValueError(
-            f"SwiGLU task {descriptor_index} cannot be partitioned over {group_size} experts."
+            f"{TaskType(task.task_type).name} task {descriptor_index} cannot be partitioned over {group_size} experts."
         )
 
 
@@ -527,7 +527,7 @@ def validate_runtime_config(
 
         if task_type in ACTIVATION_TASKS:
             validate_activation_protocol(task_type, cfg.protocol_version)
-            _validate_swiglu_task(task, descriptor_index, group_size)
+            _validate_activation_task(task, descriptor_index, group_size)
         elif task_type == TaskType.TASK_GROUPED_MATMUL:
             _validate_gmm_task(task, descriptor_index, num_cube_cores * local_experts)
         else:

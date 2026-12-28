@@ -94,26 +94,26 @@ def _resolve_grouped_matmul(context: TaskDumpTensorViewContext) -> TaskDumpTenso
     return context.default_view
 
 
-def _swiglu_rows(context: TaskDumpTensorViewContext) -> tuple[int, int]:
+def _activation_rows(context: TaskDumpTensorViewContext) -> tuple[int, int]:
     """Resolve the first contiguous tile owned by this vector task."""
     _, start, end = _group_counts(context)
     groups = int(context.diagnostic_runtime_config.dynamic_data.dynamic_group_size)
     lanes = int(context.task_desc.task_split_num) // groups
     if lanes <= 0:
-        raise ValueError("MegaMoe Task SwiGLU task count per expert must be positive")
+        raise ValueError("MegaMoE activation task count per expert must be positive")
     row_start = int(context.task_desc.task_index) % lanes * int(context.task_desc.task_split_value)
     rows = min(int(context.task_desc.task_split_value), max(end - start - row_start, 0))
     return start + row_start, rows
 
 
-def _resolve_swiglu(context: TaskDumpTensorViewContext) -> TaskDumpTensorView:
-    """Resolve a SwiGLU task's contiguous expert-local token rows."""
-    source_row, rows = _swiglu_rows(context)
+def _resolve_activation(context: TaskDumpTensorViewContext) -> TaskDumpTensorView:
+    """Resolve an activation task's contiguous expert-local token rows."""
+    source_row, rows = _activation_rows(context)
     shape = list(context.tensor_spec.shape)
     shape[0] = rows
     return context.make_view(
         shape, source_offset_bytes=source_row * int(shape[1]) * int(context.tensor_desc.data_type) if rows else 0,
-        note="expert-local SwiGLU tile captured at its task boundary",
+        note="expert-local activation tile captured at its task boundary",
     )
 
 
@@ -162,7 +162,7 @@ def _resolve_probability_workspace(context: TaskDumpTensorViewContext) -> TaskDu
     """Capture only the stable local scalar slice used or produced by this task."""
     task_type = int(context.task_desc.task_type)
     if task_type in ACTIVATION_TASKS:
-        source_row, rows = _swiglu_rows(context)
+        source_row, rows = _activation_rows(context)
     else:
         source_row, rows, _ = _alltoall_rows(context)
     plane = probability_capture_plane(context.operator)
@@ -189,7 +189,7 @@ def resolve_mega_moe_task_dump_tensor_view(context: Any) -> TaskDumpTensorView:
     if task_type == TaskType.TASK_GROUPED_MATMUL:
         return _resolve_grouped_matmul(context)
     if task_type in ACTIVATION_TASKS:
-        return _resolve_swiglu(context)
+        return _resolve_activation(context)
     if task_type in (TaskType.TASK_SHMEM_PUT_MEM_SIGNAL, TaskType.TASK_SHMEM_GET_MEM):
         return _resolve_alltoall(context)
     return context.default_view

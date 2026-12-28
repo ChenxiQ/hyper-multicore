@@ -5,15 +5,16 @@
 #include "../../runtime/runtime_config.hpp"
 #include "probability_abi.h"
 #include "../grouped_matmul_task_options.h"
-#include "../swiglu_task_options.h"
+#include "../activation_task_options.h"
 #include "../shmem_task_options.h"
 
 namespace MulticoreRuntime {
 __aicore__ inline GroupedMatmulTaskMode GetGroupedMatmulTaskMode(const TaskDesc &task) {
   return static_cast<GroupedMatmulTaskMode>(task.extra_value_1);
 }
-__aicore__ inline SwiGluTaskIteration GetSwiGluTaskIteration(const TaskDesc &task) {
-  return static_cast<SwiGluTaskIteration>(task.extra_value_1 & 2U);
+__aicore__ inline ActivationTaskIteration GetActivationTaskIteration(const TaskDesc &task) {
+  constexpr uint32_t mask = static_cast<uint32_t>(ActivationTaskIteration::PERSISTENT_LANES);
+  return static_cast<ActivationTaskIteration>(task.extra_value_1 & mask);
 }
 __aicore__ inline ShmemTaskPartition GetShmemTaskPartition(const TaskDesc &task) {
   return static_cast<ShmemTaskPartition>(task.extra_value_1 & 2U);
@@ -67,7 +68,7 @@ __aicore__ inline bool IsPowLUTaskValid(const TaskDesc &task, uint32_t position)
   const bool forward = task.task_type == TaskType::TASK_POWLU;
   if (position != (forward ? ProbabilityLayout::FORWARD_POSITION : ProbabilityLayout::BACKWARD_POSITION) ||
       task.extra_value_0 != 0 ||
-      (task.extra_value_1 & ~static_cast<uint32_t>(SwiGluTaskIteration::PERSISTENT_LANES)) !=
+      (task.extra_value_1 & ~static_cast<uint32_t>(ActivationTaskIteration::PERSISTENT_LANES)) !=
           static_cast<uint32_t>(MegaMoeActivationWeighting::BEFORE_FC2) ||
       task.tiling_data_position != (forward ? 18U : 24U) || task.tiling_data_offset != 0 ||
       !IsProbabilityOperandValid(task, true, forward ? 1U : 2U, position)) return false;
@@ -81,7 +82,7 @@ __aicore__ inline bool IsPowLUTaskValid(const TaskDesc &task, uint32_t position)
 }
 
 __aicore__ inline bool IsActivationTaskOptionsValid(const TaskDesc &task, uint32_t probability_position) {
-  constexpr uint32_t allowed = static_cast<uint32_t>(SwiGluTaskIteration::PERSISTENT_LANES) |
+  constexpr uint32_t allowed = static_cast<uint32_t>(ActivationTaskIteration::PERSISTENT_LANES) |
       static_cast<uint32_t>(SwiGluClampPosition::AFTER_SILU) |
       static_cast<uint32_t>(MegaMoeActivationWeighting::BEFORE_FC2);
   if ((task.extra_value_1 & ~allowed) != 0) return false;

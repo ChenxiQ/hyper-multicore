@@ -28,8 +28,9 @@ __aicore__ inline bool IsActivationLaunchValid(const TaskDesc &task, GM_ADDR *in
   if (!swiglu && !situ && !IsPowLUTask(task)) return true;
 
   constexpr uint32_t port = Backward ? 24U : 18U;
-  if (task.tiling_data_position != port || task.tiling_data_offset != 0 ||
-      config == nullptr || launchTiling == nullptr || inputs[port] == nullptr) return false;
+  if (task.tiling_data_position != port || task.tiling_data_offset != 0 || config == nullptr ||
+      launchTiling == nullptr || inputs[port] == nullptr)
+    return false;
 
   const auto *header = reinterpret_cast<__gm__ const RuntimeHeader *>(config);
   const uint32_t family = header->protocol_version & ~1U;  // Low bit selects Pull.
@@ -37,9 +38,8 @@ __aicore__ inline bool IsActivationLaunchValid(const TaskDesc &task, GM_ADDR *in
   if (swiglu) {
     // Only SwiGLU may write a tail record, following the shared default.
     const int64_t workers = header->num_workers;
-    return kind == (Backward ? TaskType::TASK_SWI_GLU_GRAD : TaskType::TASK_SWI_GLU) &&
-           family == 0 && worker < workers && bytes >= (workers + 1) * SWIGLU_RECORD_BYTES &&
-           bytes % SWIGLU_RECORD_BYTES == 0;
+    return kind == (Backward ? TaskType::TASK_SWI_GLU_GRAD : TaskType::TASK_SWI_GLU) && family == 0 &&
+           worker < workers && bytes >= (workers + 1) * SWIGLU_RECORD_BYTES && bytes % SWIGLU_RECORD_BYTES == 0;
   }
   if (!bf16) return false;
   if (situ) {
@@ -47,8 +47,7 @@ __aicore__ inline bool IsActivationLaunchValid(const TaskDesc &task, GM_ADDR *in
            family == SITU_RUNTIME_PROTOCOL_VERSION && bytes == SITU_PARAMETER_BYTES;
   }
   return kind == (Backward ? TaskType::TASK_POWLU_GRAD : TaskType::TASK_POWLU) &&
-         family == POWLU_RUNTIME_PROTOCOL_VERSION &&
-         bytes == POWLU_HEADER_BYTES + (Backward ? POWLU_TABLE_BYTES : 0);
+         family == POWLU_RUNTIME_PROTOCOL_VERSION && bytes == POWLU_HEADER_BYTES + (Backward ? POWLU_TABLE_BYTES : 0);
 }
 
 }  // namespace MulticoreRuntime

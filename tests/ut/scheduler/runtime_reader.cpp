@@ -56,7 +56,7 @@ using AscendC::GetTPipePtr;
 #include "hyper_multicore/ops/runtime/aiv_pipeline_worker.h"
 #include "hyper_multicore/ops/runtime/runtime_storage_bounds_host.h"
 
-#include "hyper_multicore/ops/common/swiglu_task_options.h"
+#include "hyper_multicore/ops/common/activation_task_options.h"
 #include "hyper_multicore/ops/common/mega_moe/probability_abi.h"
 #include "hyper_multicore/ops/common/mega_moe/activation_launch.h"
 
@@ -173,8 +173,8 @@ extern "C" void read_task_option_values(uint32_t *result) {
   result[3] = static_cast<uint32_t>(Runtime::GroupedMatmulTaskMode::BATCHED_READY);
   result[4] = static_cast<uint32_t>(Runtime::SwiGluClampPosition::BEFORE_SILU);
   result[5] = static_cast<uint32_t>(Runtime::SwiGluClampPosition::AFTER_SILU);
-  result[6] = static_cast<uint32_t>(Runtime::SwiGluTaskIteration::TILED);
-  result[7] = static_cast<uint32_t>(Runtime::SwiGluTaskIteration::PERSISTENT_LANES);
+  result[6] = static_cast<uint32_t>(Runtime::ActivationTaskIteration::TILED);
+  result[7] = static_cast<uint32_t>(Runtime::ActivationTaskIteration::PERSISTENT_LANES);
   result[8] = static_cast<uint32_t>(Runtime::ShmemTaskPartition::FIXED_ROWS);
   result[9] = static_cast<uint32_t>(Runtime::ShmemTaskPartition::RUNTIME_ROWS);
   result[10] = static_cast<uint32_t>(Runtime::MegaMoeActivationWeighting::UNWEIGHTED);

@@ -85,6 +85,11 @@ PowLU 的只读 tiling 位于前向端口 18 和反向端口 24。前 32 字节�
 反向从偏移 32 开始依次存储 8192 个 FP32 高位系数和 8192 个 FP32 残差系数，合计 65,568 字节。
 高位按 BF16 舍入，残差由 FP64 门值减去高位得到。按 m 缓存主机系数，打包后的设备张量随 plan 持有。
 
+三种激活共用分片校验和[任务迭代选项](../../hyper_multicore/ops/common/activation_task_options.h)。
+`ActivationTaskIteration` 的分块模式编码为 0，常驻模式编码为 2。BF16 计划保留
+`swiglu_tiling` 和 `swiglu_grad_tiling` 两个历史字段名，分别承载所选激活的前、反向记录。
+记录内容由任务类型决定，端口编号和序列化布局保持不变。
+
 [激活分发器](../../hyper_multicore/ops/common/mega_moe/activation.h) 在前反向共用同一套专家行分块和尾块处理。
 只有 SwiGLU 更新可写尾块记录。SiTUGLU 和 SwiGLU 继续使用原有的分步加权路径。
 [PowLU 适配器](../../hyper_multicore/ops/common/mega_moe/powlu/adapter.h) 以任务首行定位 received_p 和 received_dp，

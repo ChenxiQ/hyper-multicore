@@ -54,7 +54,7 @@ __aicore__ inline ActivationRowRange GetActivationRows(const TaskDesc &task, con
   const int64_t start = expert == 0 ? 0 : groups.GetValue(expert - 1);
   int64_t end = groups.GetValue(expert);
   const int64_t first = start + (task.task_index % lanes) * tileRows;
-  if (GetSwiGluTaskIteration(task) == SwiGluTaskIteration::TILED && first + tileRows < end) end = first + tileRows;
+  if (GetActivationTaskIteration(task) == ActivationTaskIteration::TILED && first + tileRows < end) end = first + tileRows;
   return {first, end, lanes * tileRows};
 }
 

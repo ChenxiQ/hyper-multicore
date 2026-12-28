@@ -71,7 +71,11 @@ from .activation import prepare_activation_tiling
 
 @dataclass(frozen=True)
 class MegaMoePlan:
-    """Rank-local schedules and tiling tensors for forward and backward."""
+    """Rank-local schedules and tiling tensors for forward and backward.
+
+    swiglu_tiling and swiglu_grad_tiling retain the operator schema names
+    for the selected activation's forward and backward records (ports 18 and 24).
+    """
 
     spec: MegaMoeSpec
     forward_graph: ComputeGraph
@@ -179,16 +183,21 @@ def _communication_splits(spec: MegaMoeSpec, explicit_queues: bool) -> tuple[int
     return dispatch_split, combine_split
 
 
-def _build_runtime_artifacts(
-    spec: MegaMoeSpec, weight_grad_dtype: torch.dtype | None = None, *,
-    replica_pipeline: bool = False, reserve_merge_workers: bool = False,
-) -> tuple[Any, Any, Any, Any]:
-    """Build forward/backward graphs and their serialized RuntimeConfig objects."""
+def _validate_activation_plan(spec: MegaMoeSpec) -> None:
+    """Check PowLU prerequisites even for plans constructed without the public module."""
     if isinstance(spec.activation_parameters, PowLUParameters):
         if spec.architecture != 2201 or spec.precision != "bf16" or not spec.apply_probs_before_fc2:
             raise ValueError("PowLU requires NPU_ARCH=2201, BF16 and apply_probs_before_fc2=True")
         if spec.recompute.activation:
             raise ValueError("BF16 PowLU currently requires saved activations")
+
+
+def _build_runtime_artifacts(
+    spec: MegaMoeSpec, weight_grad_dtype: torch.dtype | None = None, *,
+    replica_pipeline: bool = False, reserve_merge_workers: bool = False,
+) -> tuple[Any, Any, Any, Any]:
+    """Build forward/backward graphs and their serialized RuntimeConfig objects."""
+    _validate_activation_plan(spec)
     explicit_queues = _uses_explicit_queues(spec)
     task_values = _build_task_values(spec)
     dispatch_split, combine_split = _communication_splits(spec, explicit_queues)
