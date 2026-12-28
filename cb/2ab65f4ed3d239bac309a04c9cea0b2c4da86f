@@ -1,0 +1,53 @@
+hyper_multicore/ops/common/mega_moe/activation.h
+  s_ba9643c90b5003::t_fe3d28ec3bd733 12,16-25,94,100-101,117
+docs/design/mega_moe_design.md
+  s_ba9643c90b5003::t_b1e5a91f3bc4b1 78-83
+tests/torch/_test_mega_moe_dynamic_tokens.py
+  s_ba9643c90b5003::t_f53c12ffa66ab8 751-753,883,937
+  s_ba9643c90b5003::t_a5b4d7f9e9d3dd 756-760,762,765,773,867-882,884-917,929-936,938-947,957-964
+  s_ba9643c90b5003::t_75db11e2d7c53e 965-966
+hyper_multicore/ops/common/mega_moe/powlu/adapter.h
+  s_ba9643c90b5003::t_fe3d28ec3bd733 6,21,23-24
+hyper_multicore/ops/hyper_mega_moe_grad/op_kernel/worker_kernel.cpp
+  s_ba9643c90b5003::t_fe3d28ec3bd733 126,155
+tests/ut/scheduler/runtime_reader.cpp
+  s_ba9643c90b5003::t_b1e5a91f3bc4b1 61,197-211
+  s_ba9643c90b5003::t_2486e571007ce3 212-213
+tests/ut/scheduler/test_runtime_serialization.py
+  s_ba9643c90b5003::t_b1e5a91f3bc4b1 56,314-358
+  s_ba9643c90b5003::t_296b192426a8a1 359
+tests/torch/_test_powlu.py
+  s_ba9643c90b5003::t_d4e0aa98e9b5a0 45-53
+tests/torch/test_mega_moe.py
+  s_ba9643c90b5003::t_d4e0aa98e9b5a0 76-88
+tests/README.md
+  s_ba9643c90b5003::t_f53c12ffa66ab8 185,189-190,202-204,207-209
+  s_ba9643c90b5003::t_6ed1c20d9dbf3c 210
+hyper_multicore/ops/common/mega_moe/activation_launch.h
+  s_ba9643c90b5003::t_fe3d28ec3bd733 1-50
+hyper_multicore/ops/hyper_mega_moe/op_kernel/worker_kernel.cpp
+  s_ba9643c90b5003::t_fe3d28ec3bd733 77,90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "cb2ab65f4ed3d239bac309a04c9cea0b2c4da86f",
+  "prompts": {},
+  "sessions": {
+    "s_ba9643c90b5003": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0cf-c7a4-7152-94d2-c5a153fb4b5d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Chenxi Qian <qcx02367502@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a5b4d7f9e9d3dd": 65,
+    "t_b1e5a91f3bc4b1": 63,
+    "t_d4e0aa98e9b5a0": 65,
+    "t_f53c12ffa66ab8": 65,
+    "t_fe3d28ec3bd733": 63
+  }
+}
