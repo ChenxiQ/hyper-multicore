@@ -53,6 +53,7 @@ from hyper_multicore.scheduler.config import (
     EVENT_PAIR_FLAG,
     MIN_CUBE_WORKER_CAPACITY,
     RuntimeConfigC,
+    SwiGluTilingDataC,
     TaskDescC,
     TaskSplitValue,
     TaskType,
@@ -309,6 +310,52 @@ class TestRuntimeCppReader(unittest.TestCase):
                         valid = False
                     with self.subTest(kind=kind, flags=flags, stride=stride):
                         self.assertEqual(self.reader.valid_moe_task(ctypes.byref(task), position), valid)
+
+    def test_activation_launch_matches_cpp(self) -> None:
+        """Check all BF16 activation protocols before any worker reads or updates a record."""
+        check = self.reader.valid_activation_launch
+        check.argtypes = [ctypes.POINTER(TaskDescC), ctypes.c_bool, ctypes.c_uint32, ctypes.c_int64,
+                          ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool, ctypes.c_bool]
+        check.restype = ctypes.c_bool
+        task = TaskDescC()
+        desc = ctypes.byref(task)
+        stride = ctypes.sizeof(SwiGluTilingDataC)
+        workers = 40
+        capacity = stride * (workers + 1)
+        for family, forward, grad, sizes in (
+            (0, TaskType.TASK_SWI_GLU, TaskType.TASK_SWI_GLU_GRAD, (capacity, capacity)),
+            (2, TaskType.TASK_SITU_GLU, TaskType.TASK_SITU_GLU_GRAD, (8, 8)),
+            (4, TaskType.TASK_POWLU, TaskType.TASK_POWLU_GRAD, (32, 65568)),
+        ):
+            for backward, kind, size in ((False, forward, sizes[0]), (True, grad, sizes[1])):
+                task.task_type = kind
+                port = 24 if backward else 18
+                task.tiling_data_position = port
+                args = (workers, workers - 1, True, True)
+                for protocol in range(6):
+                    with self.subTest(kind=kind, protocol=protocol):
+                        self.assertEqual(check(desc, backward, protocol, size, *args), protocol & ~1 == family)
+                with self.subTest(kind=kind):
+                    task.task_type = forward if backward else grad
+                    self.assertFalse(check(desc, backward, family, size, *args))
+                    task.task_type = kind
+                    for invalid in (-1, 0, size - 1, size + 1, size + (1 << 32), size - (1 << 32)):
+                        self.assertFalse(check(desc, backward, family, invalid, *args))
+                    self.assertFalse(check(desc, backward, family, size, workers, 0, False, True))
+                    if family:
+                        self.assertFalse(check(desc, backward, family, size, workers, 0, True, False))
+                    task.tiling_data_position = 0
+                    self.assertFalse(check(desc, backward, family, size, *args))
+                    task.tiling_data_position = port
+                    task.tiling_data_offset = 1
+                    self.assertFalse(check(desc, backward, family, size, *args))
+                    task.tiling_data_offset = 0
+                if family == 0:
+                    self.assertFalse(check(desc, backward, 0, capacity - stride, *args))
+                    self.assertFalse(check(desc, backward, 0, capacity, workers, workers, True, True))
+                    self.assertTrue(check(desc, backward, 1, 49 * stride, 48, 47, True, True))
+        task.task_type = TaskType.TASK_GROUPED_MATMUL
+        self.assertTrue(check(desc, False, 4, 0, 0, 0, False, False))
 
     def test_powlu_task_validation_matches_cpp(self) -> None:
         """Read actual generated descriptors and reject malformed PowLU records on both sides."""

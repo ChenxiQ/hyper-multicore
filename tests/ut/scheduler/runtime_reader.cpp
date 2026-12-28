@@ -58,7 +58,7 @@ using AscendC::GetTPipePtr;
 
 #include "hyper_multicore/ops/common/swiglu_task_options.h"
 #include "hyper_multicore/ops/common/mega_moe/probability_abi.h"
-#include "hyper_multicore/ops/common/mega_moe/task_options.h"
+#include "hyper_multicore/ops/common/mega_moe/activation_launch.h"
 
 namespace Runtime = MulticoreRuntime;
 
@@ -192,6 +192,23 @@ extern "C" void read_protocol_profile(uint8_t *image, uint32_t *result) {
   result[2] = Runtime::isCycleProfileEnabled(image);
   result[3] = Runtime::getAicProfileRecordCapacity(image);
   result[4] = Runtime::getAivProfileRecordCapacity(image);
+}
+
+// Exercise the device predicate with the same runtime header and int64 launch fields.
+extern "C" bool valid_activation_launch(const Runtime::TaskDesc *task, bool backward, uint32_t protocol,
+                                        int64_t bytes, uint32_t workers, uint32_t worker, bool present, bool bf16) {
+  Runtime::RuntimeHeader header{};
+  header.num_workers = workers;
+  header.protocol_version = protocol;
+  int64_t tiling[9]{};
+  tiling[8] = bytes;
+  uint8_t record{};
+  GM_ADDR inputs[25]{};
+  inputs[backward ? 24 : 18] = present ? &record : nullptr;
+  auto config = reinterpret_cast<GM_ADDR>(&header);
+  auto launch = reinterpret_cast<GM_ADDR>(tiling);
+  return backward ? Runtime::IsActivationLaunchValid<true>(*task, inputs, config, launch, worker, bf16)
+                  : Runtime::IsActivationLaunchValid<false>(*task, inputs, config, launch, worker, bf16);
 }
 
 extern "C" bool valid_moe_task(const Runtime::TaskDesc *task, uint32_t position) {

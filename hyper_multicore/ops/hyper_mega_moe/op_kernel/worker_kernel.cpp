@@ -74,8 +74,7 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
 
   __aicore__ inline void ExecuteComputeKernel(TaskDesc task_desc) {
     if (!IsMoeTaskOptionsValid(task_desc, WORKSPACE_IDX)) AscendC::Trap();
-    ValidateSituLaunch(task_desc, TaskType::TASK_SITU_GLU, 18,
-                       this->runtimeConfigPtr, input_list[TILING_IDX]);
+    ValidateActivationLaunch<false>(task_desc, input_list, this->runtimeConfigPtr, input_list[TILING_IDX]);
     switch (task_desc.task_type) {
       case TaskType::TASK_BEGIN_TASK_GRAPH:
         break;
@@ -88,7 +87,7 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
       case TaskType::TASK_POWLU:
       case TaskType::TASK_SITU_GLU:
       case TaskType::TASK_SWI_GLU:
-        ActivationDispatcher::Run<false>(*this, task_desc, input_list, this->runtimeConfigPtr, input_list[TILING_IDX]);
+        ActivationDispatcher::Run<false>(*this, task_desc, input_list, this->runtimeConfigPtr);
         break;
       case TaskType::TASK_SHMEM_PUT_MEM_SIGNAL:
 #if defined(__NPU_ARCH__) && __NPU_ARCH__ == 3510

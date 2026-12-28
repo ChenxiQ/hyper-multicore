@@ -3,7 +3,7 @@
 
 #include "kernel_operator.h"
 #include "../probability_workspace.h"
-#include "../task_options.h"
+#include "../activation_launch.h"
 
 #if defined(__NPU_ARCH__) && __NPU_ARCH__ == 2201 && !defined(__DAV_CUBE__)
 #include "../../powlu/powlu.hpp"
@@ -18,16 +18,10 @@ struct PowLUParameters {
   float m;
   uint32_t reserved[7];
 };
-static_assert(sizeof(PowLUParameters) == 32);
-constexpr uint32_t POWLU_TABLE_BYTES = 2 * 8192 * sizeof(float);
+static_assert(sizeof(PowLUParameters) == POWLU_HEADER_BYTES);
 
-template <bool Backward>
-__aicore__ inline float ReadPowLUParameters(const TaskDesc &task, GM_ADDR record,
-                                            uint32_t protocol, uint32_t bytes) {
-  constexpr auto kind = Backward ? TaskType::TASK_POWLU_GRAD : TaskType::TASK_POWLU;
-  constexpr uint32_t expected = sizeof(PowLUParameters) + (Backward ? POWLU_TABLE_BYTES : 0U);
-  if ((protocol & ~1U) != POWLU_RUNTIME_PROTOCOL_VERSION || task.task_type != kind ||
-      bytes != expected || record == nullptr) AscendC::Trap();
+// The worker has validated the launch and record extent before dispatch.
+__aicore__ inline float ReadPowLUParameters(GM_ADDR record) {
   const float m = reinterpret_cast<__gm__ const PowLUParameters *>(record)->m;
   if (m != 1.0f && m != 2.0f && m != 2.5f && m != 3.5f && m != 7.0f) AscendC::Trap();
   return m;

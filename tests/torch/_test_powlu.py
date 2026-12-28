@@ -42,9 +42,15 @@ def test_powlu_parity():
     """Include odd tails, the 1280 fast path, a split row and an empty input."""
     torch.npu.set_device(int(os.environ.get("LOCAL_RANK", "0")))
     torch.manual_seed(42)
-    for dtype in (torch.float32, torch.bfloat16):
-        for n, h, m in ((0, 64, 1.), (1, 15, 2.), (129, 1280, 2.5), (7, 2065, 3.5), (5, 1280, 7.)):
-            _check(n, h, dtype, m)
+    small = ((0, 64, 1.), (1, 15, 2.), (129, 1280, 2.5), (7, 2065, 3.5), (5, 1280, 7.))
+    # With 48 blocks, 192 rows fill one four-row batch per block at width 1280.
+    # 193 and 385 add a one-row tail after one and two full batches respectively.
+    wide = ((192, 1280, 2.5), (193, 1280, 3.5), (385, 1280, 2.5),
+            (97, 2048, 3.5), (97, 2560, 2.5))
+    for cases in (small, wide):
+        for dtype in (torch.float32, torch.bfloat16):
+            for n, h, m in cases:
+                _check(n, h, dtype, m)
     x = torch.ones(3, 2560, device="npu", dtype=torch.bfloat16, requires_grad=True)
     p = torch.ones(3, 1, device="npu", requires_grad=True)
     # sum() supplies an expanded gradient. Reuse the same table on another stream.

@@ -182,10 +182,12 @@ python -m pytest tests/torch/test_mega_moe.py --collect-only -q
 ### 单用例
 
 ```bash
-# 单卡 Gate 正反向。
+# 单卡 PowLU 正反向，覆盖 1280 四行前向、双行反向、尾行和跨列归约。
 export ASCEND_RT_VISIBLE_DEVICES=0
 python -m pytest tests/ut/modules/powlu -q
 python -m pytest tests/torch/test_powlu.py -v -s
+
+# 单卡 Gate 正反向。
 python -m pytest tests/torch/test_mega_gate.py::test_mega_gate_basic_parity -v -s
 
 # 双卡 MoE 精度。
@@ -197,7 +199,14 @@ python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_numerical_modes -v 
 
 # Atlas A3系列产品双卡，PowLU 路由加权、全梯度、checkpoint、累积和冻结专家。
 python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_powlu -v -s
+
+# 双卡 PowLU 宽形状，检查普通执行和 checkpoint 重算的输出及全部梯度。
+python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_powlu_shapes -v -s
 ```
+
+`test_mega_moe_powlu_shapes` 覆盖 H=4096、I=1280/2048/2560。I=2560 时让一个专家的
+路由梯度仅由最后 512 列贡献，检查跨列累加。另用 H=512、I=1280 控制各专家收到的行数，
+覆盖 127 至 132 行，检查 128 行任务边界及下一个任务的尾行。
 
 参数化用例的具体 ID 以 collect 输出为准。复制该 ID 并加引号，可以只运行其中一项。
 

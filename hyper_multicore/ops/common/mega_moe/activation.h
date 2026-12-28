@@ -9,19 +9,20 @@
 #include "../../swi_glu/swi_glu.cpp"  // NOLINT(build/include)
 #include "situ_glu.h"
 #include "powlu/adapter.h"
-#include "task_options.h"
+#include "activation_launch.h"
 
 namespace MulticoreRuntime {
 
-// Each launch exposes one read-only parameter record at its activation input.
-__aicore__ inline void ValidateSituLaunch(const TaskDesc &task, TaskType expectedType, uint32_t port,
-                                         GM_ADDR config, GM_ADDR launchTiling) {
-  if (!IsSituGluTask(task)) return;
-  const auto *header = reinterpret_cast<__gm__ const RuntimeHeader *>(config);
-  if (!AscendC::IsSameType<DTYPE_DISPATCH_TARGET, bfloat16_t>::value ||
-      (header->protocol_version & ~1U) != SITU_RUNTIME_PROTOCOL_VERSION || task.task_type != expectedType ||
-      task.tiling_data_position != port || task.tiling_data_offset != 0 ||
-      getExtraValueFromTiling(launchTiling, 8) != sizeof(SituParameters)) AscendC::Trap();
+static_assert(sizeof(SituParameters) == SITU_PARAMETER_BYTES);
+static_assert(sizeof(SwiGluTilingData) == SWIGLU_RECORD_BYTES);
+
+template <bool Backward>
+__aicore__ inline void ValidateActivationLaunch(const TaskDesc &task, GM_ADDR *inputs,
+                                                GM_ADDR config, GM_ADDR launchTiling) {
+  if (!IsActivationLaunchValid<Backward>(task, inputs, config, launchTiling, AscendC::GetBlockIdx(),
+                                          AscendC::IsSameType<DTYPE_DISPATCH_TARGET, bfloat16_t>::value)) {
+    AscendC::Trap();
+  }
 }
 
 // A tiled task owns one row interval. A persistent lane also owns each subsequent
@@ -90,20 +91,14 @@ __aicore__ inline void RunMoeActivationForward(const TaskDesc &task, GM_ADDR inp
 struct ActivationDispatcher {
   template <bool Backward, class Worker>
   __aicore__ static inline void Run(Worker &worker, const TaskDesc &task, GM_ADDR *inputs,
-                                    GM_ADDR config, GM_ADDR launchTiling) {
+                                    GM_ADDR config) {
     const bool powlu = IsPowLUTask(task);
     const bool swiglu = task.task_type == (Backward ? TaskType::TASK_SWI_GLU_GRAD : TaskType::TASK_SWI_GLU);
     if constexpr (Backward) {
       if (swiglu && !task.inputs[0].dynamic_shape && !task.outputs[0].dynamic_shape) return;
     }
-    GM_ADDR record = inputs[task.tiling_data_position] + task.tiling_data_offset;
-    float m = 0.0f;
-    if (powlu) {
-      if (!AscendC::IsSameType<DTYPE_DISPATCH_TARGET, bfloat16_t>::value) AscendC::Trap();
-      const auto *header = reinterpret_cast<__gm__ const RuntimeHeader *>(config);
-      m = ReadPowLUParameters<Backward>(task, record, header->protocol_version,
-                                        getExtraValueFromTiling(launchTiling, 8));
-    }
+    GM_ADDR record = inputs[task.tiling_data_position];
+    const float m = powlu ? ReadPowLUParameters(record) : 0.0f;
     const auto &anchor = Backward ? task.inputs[0] : task.outputs[0];
     const auto range = GetActivationRows(task, anchor, inputs, config);
     for (int64_t row = range.first; row < range.end; row += range.stride) {
@@ -119,7 +114,7 @@ struct ActivationDispatcher {
       }
       GM_ADDR tiling = record;
       if (swiglu && rows < task.task_split_value) {
-        tiling = inputs[task.tiling_data_position] + 80 * (AscendC::GetBlockIdx() + 1);
+        tiling = record + SWIGLU_RECORD_BYTES * (AscendC::GetBlockIdx() + 1);
         auto *tail = reinterpret_cast<__gm__ SwiGluTilingData *>(tiling);
         tail->rowLen = rows;
         tail->baseRowLen = rows < Worker::SWIGLU_DYNAMIC_TAIL_BASE_ROW_LIMIT ?

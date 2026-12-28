@@ -123,8 +123,7 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
 
   __aicore__ inline void ExecuteComputeKernel(TaskDesc task_desc) {
     if (!IsMoeTaskOptionsValid(task_desc, WORKSPACE_IDX)) AscendC::Trap();
-    ValidateSituLaunch(task_desc, TaskType::TASK_SITU_GLU_GRAD, 24,
-                       this->runtimeConfigPtr, input_list[TILING_IDX]);
+    ValidateActivationLaunch<true>(task_desc, input_list, this->runtimeConfigPtr, input_list[TILING_IDX]);
     switch (task_desc.task_type) {
       case TaskType::TASK_BEGIN_TASK_GRAPH:
         break;
@@ -153,7 +152,7 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
       case TaskType::TASK_POWLU_GRAD:
       case TaskType::TASK_SITU_GLU_GRAD:
       case TaskType::TASK_SWI_GLU_GRAD:
-        ActivationDispatcher::Run<true>(*this, task_desc, input_list, this->runtimeConfigPtr, input_list[TILING_IDX]);
+        ActivationDispatcher::Run<true>(*this, task_desc, input_list, this->runtimeConfigPtr);
         break;
       default:
         break;

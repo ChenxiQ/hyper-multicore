@@ -748,19 +748,21 @@ def test_probability_positions() -> None:
     dist.destroy_process_group()
 
 
-def _numerical_mode_fixture(world: int) -> tuple[tuple, tuple]:
+def _numerical_mode_fixture(
+    world: int, *, hidden: int = _HIDDEN, intermediate: int = _INTERMEDIATE,
+) -> tuple[tuple, tuple]:
     """Expose clamp masks and BF16 probability rounding with cold experts and selected zeros."""
     experts = world * 2
-    first = torch.zeros((experts, _HIDDEN, 2 * _INTERMEDIATE), dtype=torch.bfloat16)
-    second = torch.zeros((experts, _INTERMEDIATE, _HIDDEN), dtype=torch.bfloat16)
-    first[:, 0, :_INTERMEDIATE] = 1
-    first[:, 1, _INTERMEDIATE:] = torch.tensor([1., 1.015625]).repeat(_INTERMEDIATE // 2)
-    diagonal = torch.arange(_INTERMEDIATE)
+    first = torch.zeros((experts, hidden, 2 * intermediate), dtype=torch.bfloat16)
+    second = torch.zeros((experts, intermediate, hidden), dtype=torch.bfloat16)
+    first[:, 0, :intermediate] = 1
+    first[:, 1, intermediate:] = torch.tensor([1., 1.015625]).repeat(intermediate // 2)
+    diagonal = torch.arange(intermediate)
     for expert in range(experts):
-        second[expert, diagonal, diagonal] = 1 + expert * 0.25
+        second[expert, diagonal, diagonal % hidden] = 1 + expert * 0.25
         # Cancellation makes moving the probability across FC2 observable beyond
         # the existing BF16 tolerance, even though the real-valued formulas agree.
-        second[expert, :, 0] = torch.tensor([1., -1.]).repeat(_INTERMEDIATE // 2)
+        second[expert, :, 0] = torch.tensor([1., -1.]).repeat(intermediate // 2)
     boundary = torch.tensor([
         [.625, .25], [.5, .5], [.5, -.5], [.50390625, .50390625],
         [.49609375, -.49609375], [1.25, .75], [-1.25, -.75], [.625, -.25],
@@ -768,7 +770,7 @@ def _numerical_mode_fixture(world: int) -> tuple[tuple, tuple]:
     states, indices, probabilities, upstream = [], [], [], []
     for rank in range(world):
         length = 129 + rank
-        state = torch.zeros((length, _HIDDEN), dtype=torch.bfloat16)
+        state = torch.zeros((length, hidden), dtype=torch.bfloat16)
         state[:, :2] = boundary[(torch.arange(length) + rank) % boundary.shape[0]]
         states.append(state)
         indices.append(torch.tensor([0, experts - 1], dtype=torch.int32).repeat(length, 1))
@@ -862,8 +864,57 @@ def _check_weighted_training(parameters: PowLUParameters | SiTUGLUParameters, mo
     return {"activation": repr(parameters), "dispatch_mode": mode, "microbatches": reports}
 
 
-def test_powlu() -> None:
-    """Exercise nonuniform probabilities, empty experts, zero gates, tails and checkpoint replay."""
+def _powlu_boundary_routes(indices: list[torch.Tensor], counts: tuple[int, ...]) -> None:
+    """Pair the two halves of the sorted assignments to give each token distinct experts."""
+    ids = torch.repeat_interleave(torch.arange(len(counts), dtype=torch.int32), torch.tensor(counts))
+    routes = ids.view(2, -1).t().contiguous()
+    assert (routes[:, 0] != routes[:, 1]).all()
+    indices[:] = routes.split([len(part) for part in indices])
+
+
+def _check_powlu_case(rank: int, device: torch.device, hidden: int, intermediate: int,
+                      power: float, mode: str, counts: tuple[int, ...]) -> dict:
+    """Check one two-rank shape against the grouped reference, including checkpoint replay."""
+    weights, inputs = _numerical_mode_fixture(2, hidden=hidden, intermediate=intermediate)
+    states, indices, probabilities, upstream = inputs
+    for state in states:
+        state[::7, 0] = 0
+        state[1::7, 0] = 2 ** -15
+    _powlu_boundary_routes(indices, counts)
+    actual_counts = torch.bincount(torch.cat(indices).flatten().long(), minlength=len(counts))
+    assert actual_counts.tolist() == list(counts)
+    if intermediate > 2048:
+        # Expert 0 uses both column tiles. Expert 3 gets its entire dTopK from the tail.
+        weights[0][-1, :, :2048] = 0
+    layout, dtype = ("EIO", torch.float32) if mode == "push" else ("EOI", torch.bfloat16)
+    batch = (states, indices, [p.to(dtype) for p in probabilities], upstream)
+    parameters = PowLUParameters(power_adaptive_m=power)
+    expected = _rounded_oracle(weights, batch, before_fc2=True, parameters=parameters)
+    if intermediate > 2048:
+        assert expected[2][:, 1].abs().max().item() > 1, "Missing tail-only dTopK signal"
+    layer = _MegaMoeExperts(
+        hidden_size=hidden, intermediate_size=intermediate, num_experts=len(counts),
+        top_k=2, ep_group=dist.group.WORLD, expert_weight_layout=layout, activation=parameters,
+        tuning_options=MegaMoeTuningOptions(dispatch_mode=mode),
+    ).to(device=device, dtype=torch.bfloat16)
+    try:
+        with torch.no_grad():
+            for target, value in zip((layer.gate_up_weight, layer.down_weight), weights):
+                local = value[rank * 2:(rank + 1) * 2]
+                target.copy_(local if layout == "EIO" else local.transpose(1, 2))
+        if layout == "EOI":
+            expected = (*expected[:3], expected[3].transpose(1, 2), expected[4].transpose(1, 2))
+        checks = [_check_numerical_mode(layer, batch, expected, rank, device, replay=replay)
+                  for replay in (False, True)]
+        return {"hidden": hidden, "intermediate": intermediate, "expert_counts": actual_counts.tolist(),
+                "m": power, "dispatch_mode": mode, "layout": layout, "probability_dtype": str(dtype),
+                "checks": checks}
+    finally:
+        layer.close()
+
+
+def _run_powlu(*, wide: bool) -> None:
+    """Share device initialization and rank evidence across the two PowLU workers."""
     torch.set_num_threads(2)
     local_rank = int(os.environ["LOCAL_RANK"])
     torch.npu.set_device(local_rank)
@@ -871,39 +922,29 @@ def test_powlu() -> None:
     rank, world = dist.get_rank(), dist.get_world_size()
     device = torch.device("npu", local_rank)
     start_shmem_lifetime()
-    weights, inputs = _numerical_mode_fixture(world)
-    for state in inputs[0]:
-        state[::7, 0] = 0
-        state[1::7, 0] = 2 ** -15
-    records = []
     try:
         if query_npu_arch(local_rank) != 2201:
             write_evidence({"rank": rank, "status": "unsupported"})
             return
-        for power in (1.0, 2.0, 2.5, 3.5, 7.0):
-            parameters = PowLUParameters(power_adaptive_m=power)
-            for mode, layout, dtype in (("push", "EIO", torch.float32), ("pull", "EOI", torch.bfloat16)):
-                batch = (inputs[0], inputs[1], [p.to(dtype) for p in inputs[2]], inputs[3])
-                expected = _rounded_oracle(weights, batch, before_fc2=True, parameters=parameters)
-                layer = _MegaMoeExperts(
-                    hidden_size=_HIDDEN, intermediate_size=_INTERMEDIATE, num_experts=world * 2,
-                    top_k=2, ep_group=dist.group.WORLD, expert_weight_layout=layout,
-                    activation=parameters,
-                    tuning_options=MegaMoeTuningOptions(dispatch_mode=mode),
-                ).to(device=device, dtype=torch.bfloat16)
-                try:
-                    with torch.no_grad():
-                        for target, value in zip((layer.gate_up_weight, layer.down_weight), weights):
-                            local = value[rank * 2:(rank + 1) * 2]
-                            target.copy_(local if layout == "EIO" else local.transpose(1, 2))
-                    if layout == "EOI":
-                        expected = (*expected[:3], expected[3].transpose(1, 2), expected[4].transpose(1, 2))
-                    checks = [_check_numerical_mode(layer, batch, expected, rank, device, replay=replay)
-                              for replay in (False, True)]
-                    records.append({"m": power, "dispatch_mode": mode, "layout": layout,
-                                    "probability_dtype": str(dtype), "checks": checks})
-                finally:
-                    layer.close()
+        assert world == 2
+        cold = (259, 0, 0, 259)
+        modes = ("push", "pull")
+        if wide:
+            cases = [(4096, width, power, mode, cold)
+                     for width in (1280, 2560) for power in (2.5, 3.5) for mode in modes]
+            cases.extend([
+                (4096, 2048, 2.5, "push", cold),
+                # Count routed rows per expert, including 1-4 rows beyond the 128-row task.
+                (512, 1280, 2.5, "push", (127, 128, 129, 134)),
+                (512, 1280, 2.5, "pull", (130, 131, 132, 125)),
+            ])
+        else:
+            cases = [(_HIDDEN, _INTERMEDIATE, power, mode, cold)
+                     for power in (1.0, 2.0, 2.5, 3.5, 7.0) for mode in modes]
+        records = [_check_powlu_case(rank, device, *case) for case in cases]
+        if wide:
+            write_evidence({"status": "passed", "cases": records})
+            return
         training = [_check_weighted_training(PowLUParameters(power_adaptive_m=m), mode, rank, world, device)
                     for m, mode in ((2.5, "push"), (3.5, "pull"))]
         # SiTUGLU shares the dispatcher but retains its original BF16 rounding boundary.
@@ -911,6 +952,16 @@ def test_powlu() -> None:
         write_evidence({"status": "passed", "cases": records, "training": training, "situ_control": situ})
     finally:
         dist.destroy_process_group()
+
+
+def test_powlu() -> None:
+    """Exercise nonuniform probabilities, zero gates, checkpoint replay and training."""
+    _run_powlu(wide=False)
+
+
+def test_powlu_shapes() -> None:
+    """Exercise packed batches, task tails and column splits with full gradients."""
+    _run_powlu(wide=True)
 
 
 def test_numerical_modes() -> None:
