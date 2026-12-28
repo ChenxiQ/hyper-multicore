@@ -1,4 +1,18 @@
-# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Huawei Technologies Co., Ltd
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ============================================================================
+
 """Standalone PowLU contracts without a device library."""
 
 import struct
@@ -14,6 +28,7 @@ from hyper_multicore.modules.powlu.coefficients import gradient_table
 @pytest.mark.parametrize("n,h", [(0, 64), (1, 15), (129, 1280), (3, 2065)])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_meta_gradients(n, h, dtype):
+    """Match explicit and automatic gradient metadata, including empty batches."""
     x = torch.empty(n, 2 * h, dtype=torch.bfloat16, device="meta", requires_grad=True)
     p = torch.empty(n, 1, dtype=dtype, device="meta", requires_grad=True)
     z = weighted_powlu(x, p, 2.5)
@@ -44,6 +59,7 @@ def test_shared_coefficients(m):
 
 
 def test_metadata_checks():
+    """Reject incompatible shapes, strides, devices and dtypes before execution."""
     x = torch.empty(2, 8, dtype=torch.bfloat16, device="meta")
     p = torch.empty(2, 1, device="meta")
     for invalid in (x.float(), x[:, :0], x[:, :7], x.t(), x.unsqueeze(0)):

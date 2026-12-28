@@ -161,16 +161,22 @@ def _resolve_token_reduction(numerics, tuning, defaults):
     return numerics
 
 
+def _resolve_powlu_numerics(precision, numerics, *, shared, omitted):
+    """Only an omitted options object inherits PowLU's required probability placement."""
+    if shared or precision != "bf16":
+        raise ValueError("PowLU requires BF16 routed experts without a fused shared expert")
+    if omitted:
+        return replace(numerics, apply_probs_before_fc2=True)
+    if not numerics.apply_probs_before_fc2:
+        raise ValueError("PowLU requires apply_probs_before_fc2=True")
+    return numerics
+
+
 def _resolve_expert_options(precision, activation, numerics_options, tuning_options, preset, recompute, *, shared):
     """Validate options that bind numerical semantics and scheduling for the module."""
     numerics, tuning = _validate_expert_options(precision, numerics_options, tuning_options)
     if isinstance(activation, PowLUParameters):
-        if shared or precision != "bf16":
-            raise ValueError("PowLU requires BF16 routed experts without a fused shared expert")
-        if numerics_options is None:
-            numerics = replace(numerics, apply_probs_before_fc2=True)
-        elif not numerics.apply_probs_before_fc2:
-            raise ValueError("PowLU requires apply_probs_before_fc2=True")
+        numerics = _resolve_powlu_numerics(precision, numerics, shared=shared, omitted=numerics_options is None)
     transport = requested_transport()
     indexed = precision == "mxfp8" and numerics.apply_probs_before_fc2 and transport != "mte"
     replica = tuning.expert_placement is not None
@@ -533,9 +539,11 @@ class MegaMoeExperts(MulticoreModule):
             precision: ``"bf16"`` for standard weights or ``"mxfp8"`` / ``"block_fp8"`` for external MX roots.
             activation: Immutable algorithm parameters. None selects ordinary SwiGLU.
                 SiTUGLUParameters requires an arch22 or arch35 BF16 backend.
-                PowLUParameters requires arch22 BF16 and weights the activation before FC2.
+                PowLUParameters requires Atlas A3 BF16 routed experts without a fused shared expert.
             numerics_options: Probability placement, token reduction and partial-gradient precision.
-                None uses after-FC2 probability weighting and native partial dW.
+                None uses native partial dW and weights after FC2 for SwiGLU and SiTUGLU.
+                PowLU weights in FP32 before FC2 with a single BF16 cast. If supplying
+                numerics_options for PowLU, set apply_probs_before_fc2=True.
             tuning_options: Public experimental tuning controls, imported from
                 ``hyper_multicore.experimental``. None selects the default policy.
                 Options are validated and copied into the instance configuration.

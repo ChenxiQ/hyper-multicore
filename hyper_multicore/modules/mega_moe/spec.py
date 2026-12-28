@@ -27,6 +27,7 @@ import torch.distributed as dist
 
 from hyper_multicore._core_spec import get_device_core_spec
 from hyper_multicore._loader import query_npu_arch
+from hyper_multicore.modules.powlu import is_powlu_device
 from hyper_multicore.scheduler.config import ATOMIC_ADD_VALUE_LEN, EVENT_INVALID_ID, align_event_capacity
 from .numerics import ActivationParameters, PowLUParameters, SiTUGLUParameters, SwiGLUParameters
 from .recompute import MegaMoeRecomputeOptions
@@ -295,15 +296,18 @@ def _bind_ep_rank(ep_group, ep_size: int) -> int:
     return rank_id
 
 
-def _bind_execution_options(specification: Mapping[str, Any], architecture: int):
+def _bind_execution_options(specification: Mapping[str, Any], architecture: int, device_index: int):
     """Validate architecture-dependent activation, transport and scheduler choices."""
     forward_schedule = specification.get("forward_schedule")
     backward_schedule = specification.get("backward_schedule")
     if architecture != 3510 and (forward_schedule is not None or backward_schedule is not None):
         raise ValueError("MegaMoE phase schedule overrides require NPU_ARCH=3510")
     activation = specification["activation_parameters"]
-    if isinstance(activation, PowLUParameters) and architecture != 2201:
-        raise ValueError("PowLU requires NPU_ARCH=2201")
+    if isinstance(activation, PowLUParameters):
+        name = torch.npu.get_device_name(device_index)
+        if not is_powlu_device(architecture, name):
+            raise ValueError(f"PowLU requires Atlas A3 (ascend910_93, NPU_ARCH=2201), "
+                             f"got {name} with NPU_ARCH={architecture}")
     if isinstance(activation, SiTUGLUParameters):
         if architecture not in (2201, 3510):
             raise ValueError("SiTUGLU requires NPU_ARCH=2201 or NPU_ARCH=3510")
@@ -361,7 +365,7 @@ def bind_mega_moe_spec(
     if specification.get("fuse_route_metadata") and core_spec.num_cube_cores < 2:
         raise ValueError("fuse_route_metadata requires separate Ready and counting workers")
     architecture = query_npu_arch(device_index)
-    transport_engine, activation = _bind_execution_options(specification, architecture)
+    transport_engine, activation = _bind_execution_options(specification, architecture, device_index)
     local_num_tokens = specification["local_num_tokens"]
     top_k = specification["top_k"]
     dispatch_mode = specification.get("dispatch_mode", "push")

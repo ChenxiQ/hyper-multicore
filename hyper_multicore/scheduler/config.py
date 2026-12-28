@@ -228,7 +228,7 @@ class EventDescC(ctypes.Structure):
 EVENT_PAIR_FLAG = 1 << 31
 
 
-def event_pair(cfg, slot: int, first: int, second: int) -> int:
+def event_pair(cfg: "RuntimeConfigC", slot: int, first: int, second: int) -> int:
     """Bind two independent counter prerequisites without adding a relay task."""
     pair = cfg.all_events[slot]
     pair.first_event, pair.second_event = first, second

@@ -1,4 +1,18 @@
-# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Huawei Technologies Co., Ltd
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ============================================================================
+
 """Standalone weighted PowLU with first-order autograd and explicit backward."""
 
 from functools import lru_cache
@@ -17,6 +31,7 @@ def _device_table(device: torch.device, m: float) -> torch.Tensor:
 
 
 def _check(x, p, m, dz=None):
+    """Validate the packed tensor and gradient metadata for device and Meta dispatch."""
     validate_power(m)
     if x.ndim != 2 or x.shape[1] == 0 or x.shape[1] % 2 or x.dtype != torch.bfloat16 or not x.is_contiguous():
         raise ValueError("expected contiguous BF16 x[N,2H], H > 0")
@@ -30,17 +45,22 @@ def _check(x, p, m, dz=None):
     return n, h
 
 
+def _native_op(name: str):
+    """Resolve private dispatcher schemas only after the device library is loaded."""
+    _load_native()
+    return getattr(torch.ops.hyper_multicore, name)
+
+
 def _forward(x, p, m):
     _check(x, p, m)
-    _load_native()
-    return torch.ops.hyper_multicore._powlu(x, p, m)
+    return _native_op("_powlu")(x, p, m)
 
 
 def _backward(x, p, m, dz):
     n, _ = _check(x, p, m, dz)
-    _load_native()
+    backward = _native_op("_powlu_grad")
     table = _device_table(x.device, m) if n and p.dtype == torch.float32 else None
-    return torch.ops.hyper_multicore._powlu_grad(x, p, m, dz, table)
+    return backward(x, p, m, dz, table)
 
 
 def _forward_meta(x, p, m):
@@ -53,6 +73,7 @@ def _backward_meta(x, p, m, dz):
 
 
 def _setup_context(ctx, inputs, output):
+    del output  # The autograd callback receives the output, but backward recomputes the activation.
     x, p, ctx.m = inputs
     ctx.save_for_backward(x, p)
 
@@ -75,7 +96,7 @@ torch.library.register_autograd("hyper_multicore::powlu", _autograd_backward, se
 
 
 def weighted_powlu(x: torch.Tensor, p: torch.Tensor, m: float) -> torch.Tensor:
-    """Apply weighted PowLU to contiguous BF16 gate/up pairs [N, 2H] on Ascend.
+    """Apply weighted PowLU to contiguous BF16 gate/up pairs [N, 2H] on Atlas A3.
 
     p is an FP32 or BF16 column [N, 1]. The BF16 result [N, H] includes p.
     Gradients for x and p preserve their input dtypes. m is fixed and must be

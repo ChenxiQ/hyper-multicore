@@ -66,13 +66,50 @@ class TestActivation(TestCase):
             MegaMoeExperts.share_execution_resources(layers)
         MegaMoeExperts.share_execution_resources(layers[:2])
         for options, message in (
-            (dict(precision="mxfp8"), "BF16"),
-            (dict(shared_intermediate_size=16), "shared expert"),
-            (dict(numerics_options=MegaMoeNumericsOptions(apply_probs_before_fc2=False)), "before_fc2"),
-            (dict(recompute_options=MegaMoeRecomputeOptions(activation=True)), "recomputation"),
+            ({"precision": "mxfp8"}, "BF16"),
+            ({"shared_intermediate_size": 16}, "shared expert"),
+            ({"numerics_options": MegaMoeNumericsOptions(apply_probs_before_fc2=False)}, "before_fc2"),
+            ({"recompute_options": MegaMoeRecomputeOptions(activation=True)}, "recomputation"),
         ):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
                 MegaMoeExperts(**_EXPERT_OPTIONS, activation=layers[0].activation, **options)
+
+    def test_powlu_explicit_numerics(self):
+        """Only omitted options inherit pre-FC2 weighting, even for partial dW overrides."""
+        activation = PowLUParameters(power_adaptive_m=2.5)
+        for kwargs in ({}, {"partial_weight_grad_dtype": "float32"}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, "apply_probs_before_fc2=True"):
+                MegaMoeExperts(**_EXPERT_OPTIONS, activation=activation,
+                               numerics_options=MegaMoeNumericsOptions(**kwargs))
+            options = MegaMoeNumericsOptions(apply_probs_before_fc2=True, **kwargs)
+            layer = MegaMoeExperts(**_EXPERT_OPTIONS, activation=activation, numerics_options=options)
+            self.addCleanup(layer.close)
+            self.assertTrue(layer.apply_probs_before_fc2)
+
+    def test_powlu_requires_a3(self):
+        """Reject A2 despite its common architecture and reject mismatched device identities."""
+        spec = {**_EXPERT_OPTIONS, "intermediate_size": 128,
+                "activation_parameters": PowLUParameters(power_adaptive_m=2.5),
+                "ep_group": None, "ep_size": 1, "local_num_tokens": 128, "initial_capacity_factor": None,
+                "apply_probs_before_fc2": True}
+        tensor = SimpleNamespace(device="npu:1", dtype=torch.bfloat16)
+        for arch, name, accepted in (
+            (2201, "Ascend910_9382", True), (2201, "Ascend910C", True),
+            (2201, "Ascend910B2", False), (3510, "Ascend950", False),
+            (3510, "Ascend910_9382", False), (2201, "", False),
+        ):
+            with (self.subTest(arch=arch, name=name), patch.object(torch, "npu", create=True) as npu,
+                  patch.object(torch, "device", return_value=SimpleNamespace(type="npu", index=1)),
+                  patch.object(mega_moe_spec, "query_npu_arch", return_value=arch),
+                  patch.object(mega_moe_spec, "get_device_core_spec", return_value=SimpleNamespace(num_cube_cores=24))):
+                npu.get_device_name.return_value = name
+                if accepted:
+                    bound = mega_moe_spec.bind_mega_moe_spec(spec, tensor)
+                    self.assertEqual(bound.architecture, arch)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Atlas A3"):
+                        mega_moe_spec.bind_mega_moe_spec(spec, tensor)
+                npu.get_device_name.assert_called_once_with(1)
 
     def test_parameter_boundaries(self):
         """Check SiTUGLU beta limits and the disabled linear branch."""

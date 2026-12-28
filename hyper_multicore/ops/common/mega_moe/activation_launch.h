@@ -1,4 +1,9 @@
-// SPDX-License-Identifier: Apache-2.0
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ */
+
 #ifndef HYPER_MULTICORE_OPS_COMMON_MEGA_MOE_ACTIVATION_LAUNCH_H_
 #define HYPER_MULTICORE_OPS_COMMON_MEGA_MOE_ACTIVATION_LAUNCH_H_
 

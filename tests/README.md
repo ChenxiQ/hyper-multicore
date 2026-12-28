@@ -204,6 +204,10 @@ python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_powlu -v -s
 python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_powlu_shapes -v -s
 ```
 
+单卡 `test_powlu_parity` 在 I=1280 和 2560 另外检查提前舍入、零权重、FP32 相消及查表边界。
+定向输入用 FP64 自动微分作参考，单独收紧 dp 的比较容差。双卡 `test_mega_moe_powlu` 在
+m=2.5 时构造一个零权重槽，让两个提前舍入后相同的激活相减，检查非零路由梯度。
+
 `test_mega_moe_powlu_shapes` 覆盖 H=4096、I=1280/2048/2560。I=2560 时让一个专家的
 路由梯度仅由最后 512 列贡献，检查跨列累加。另用 H=512、I=1280 控制各专家收到的行数，
 覆盖 127 至 132 行，检查 128 行任务边界及下一个任务的尾行。

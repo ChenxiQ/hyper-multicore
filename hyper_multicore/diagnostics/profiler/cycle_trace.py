@@ -893,7 +893,8 @@ def _separate_task_spans(
     events: list[dict[str, Any]], span_descriptors: frozenset[int], cycle_frequency_mhz: float,
 ) -> list[dict[str, Any]]:
     """Display nested spans on the same track without double-counting the enclosing task."""
-    def task_key(event):
+    def task_key(event: Mapping[str, Any]) -> tuple[int, int, Any, int]:
+        """Group nested spans with the same task invocation on one trace track."""
         args = event["args"]
         return event["pid"], event["tid"], args.get("invocation_id"), args["task_id"]
 

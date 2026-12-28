@@ -39,6 +39,7 @@ from hyper_multicore._loader import query_npu_arch
 from hyper_multicore.experimental import MegaMoeTuningOptions
 from hyper_multicore.modules.mega_moe import route as route_module
 from hyper_multicore.modules.mega_moe import invocation as invocation_module
+from hyper_multicore.modules.powlu import is_powlu_device
 from tests.common.multicore._evidence_helpers import EXTENDED_LEVEL1
 from tests.common.multicore._mega_moe_utils import start_shmem_lifetime, write_evidence
 from tests.common.multicore.moe_reference import grouped_matmul
@@ -880,6 +881,16 @@ def _check_powlu_case(rank: int, device: torch.device, hidden: int, intermediate
     for state in states:
         state[::7, 0] = 0
         state[1::7, 0] = 2 ** -15
+    cancellation = intermediate == _INTERMEDIATE and power == 2.5
+    if cancellation:
+        # Route slot 1 has p=0 on row 2. Isolate two columns of expert 3 whose
+        # activations round to the same BF16 value. FC2 column 0 subtracts them.
+        weights[0][-1, 2, :2] = torch.tensor([8.0625, 8.])
+        weights[0][-1, 2, intermediate:intermediate + 2] = 1
+        for state, grad in zip(states, upstream):
+            state[2, :3] = torch.tensor([0., 0., 1.])
+            grad[2].zero_()
+            grad[2, 0] = 1
     _powlu_boundary_routes(indices, counts)
     actual_counts = torch.bincount(torch.cat(indices).flatten().long(), minlength=len(counts))
     assert actual_counts.tolist() == list(counts)
@@ -890,6 +901,8 @@ def _check_powlu_case(rank: int, device: torch.device, hidden: int, intermediate
     batch = (states, indices, [p.to(dtype) for p in probabilities], upstream)
     parameters = PowLUParameters(power_adaptive_m=power)
     expected = _rounded_oracle(weights, batch, before_fc2=True, parameters=parameters)
+    if cancellation:
+        assert expected[2][2, 1].item() > 0.004, "Missing zero-weight dTopK cancellation signal"
     if intermediate > 2048:
         assert expected[2][:, 1].abs().max().item() > 1, "Missing tail-only dTopK signal"
     layer = _MegaMoeExperts(
@@ -923,7 +936,7 @@ def _run_powlu(*, wide: bool) -> None:
     device = torch.device("npu", local_rank)
     start_shmem_lifetime()
     try:
-        if query_npu_arch(local_rank) != 2201:
+        if not is_powlu_device(query_npu_arch(local_rank), torch.npu.get_device_name(local_rank)):
             write_evidence({"rank": rank, "status": "unsupported"})
             return
         assert world == 2

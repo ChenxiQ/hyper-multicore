@@ -1,8 +1,14 @@
-// SPDX-License-Identifier: Apache-2.0
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ */
+
 // Standalone AIV launches. The MegaMoE adapter instantiates the tile classes directly.
 #include <ATen/ATen.h>
 #include <acl/acl.h>
 #include <c10/core/DeviceGuard.h>
+#include <string_view>
 #include <torch/library.h>
 #include <torch_npu/csrc/core/npu/NPUStream.h>
 #include <torch_npu/csrc/framework/OpCommand.h>
@@ -30,11 +36,16 @@ void Check(const Tensor& x, const Tensor& p, double m) {
   if (previous != x.get_device()) {
     int64_t arch = 0;
     TORCH_CHECK(aclrtGetDeviceInfo(x.get_device(), static_cast<aclrtDevAttr>(601), &arch) == ACL_SUCCESS &&
-                arch == 2201, "PowLU requires NPU_ARCH=2201");
+                arch == 2201, "PowLU requires Atlas A3 (ascend910_93, NPU_ARCH=2201)");
+    // The device guard selects the input device. A2 and A3 both report 2201.
+    const char* soc = aclrtGetSocName();
+    const std::string_view name(soc == nullptr ? "" : soc);
+    TORCH_CHECK(name.find("Ascend910_93") == 0 || name.find("Ascend910C") == 0,
+                "PowLU requires Atlas A3 (ascend910_93, NPU_ARCH=2201), got ", name.data());
     previous = x.get_device();
   }
 #else
-  TORCH_CHECK(false, "PowLU requires an arch22 build");
+  TORCH_CHECK(false, "PowLU requires Atlas A3 and an arch22 build");
 #endif
 }
 

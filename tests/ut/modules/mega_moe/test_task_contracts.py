@@ -142,7 +142,7 @@ class TestTaskContracts(unittest.TestCase):
     def test_powlu_plan_rejections(self):
         """Reject unsupported BF16 plans and malformed scalar operands before launch."""
         spec = replace(self.spec(), activation_parameters=PowLUParameters(power_adaptive_m=3.5))
-        for override in (dict(architecture=3510), dict(precision="mxfp8"), dict(apply_probs_before_fc2=False)):
+        for override in ({"architecture": 3510}, {"precision": "mxfp8"}, {"apply_probs_before_fc2": False}):
             with self.subTest(override=override), self.assertRaisesRegex(ValueError, "PowLU"):
                 _build_runtime_artifacts(replace(spec, **override))
         _, fc, _, bc = _build_runtime_artifacts(spec)

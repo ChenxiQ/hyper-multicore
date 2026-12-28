@@ -188,10 +188,12 @@ class ComputeGraph:
             positions = {name: i for i, name in enumerate(self._insertion_order)}
             queue = [positions[name] for name in ready]  # Already a min-heap.
 
-            def pop_ready():
+            def pop_ready() -> str:
+                """Select the earliest inserted node whose dependencies are ready."""
                 return self._insertion_order[heappop(queue)]
 
-            def add_ready(name):
+            def add_ready(name: str) -> None:
+                """Enqueue a ready node by its original insertion position."""
                 heappush(queue, positions[name])
         else:
             queue = deque(ready)
