@@ -1,0 +1,62 @@
+hyper_multicore/ops/hyper_powlu_grad/op_kernel/powlu_grad.asc
+  s_ba9643c90b5003::t_1610c73e75a15b 1-22
+hyper_multicore/modules/powlu/__init__.py
+  s_ba9643c90b5003::t_d836a5e412d5c1 1-2
+tests/torch/_test_powlu.py
+  s_ba9643c90b5003::t_f7470829e83605 1-58
+docs/powlu.md
+  s_ba9643c90b5003::t_7af3fe1eb9c07b 1-56
+tests/torch/test_powlu.py
+  s_ba9643c90b5003::t_f7470829e83605 1-28
+tests/ut/test_multicore_boundary.py
+  s_ba9643c90b5003::t_d836a5e412d5c1 81,86
+hyper_multicore/torch/CMakeLists.txt
+  s_ba9643c90b5003::t_1610c73e75a15b 113-130,132-133
+hyper_multicore/modules/mega_moe/numerics.py
+  s_ba9643c90b5003::t_d836a5e412d5c1 22-23,102
+hyper_multicore/ops/common/mega_moe/powlu/adapter.h
+  s_ba9643c90b5003::t_1610c73e75a15b 9-10
+hyper_multicore/README.md
+  s_ba9643c90b5003::t_7af3fe1eb9c07b 13,37
+tests/README.md
+  s_ba9643c90b5003::t_7af3fe1eb9c07b 187-188
+hyper_multicore/modules/powlu/coefficients.py
+  s_ba9643c90b5003::t_d836a5e412d5c1 1-26
+docs/design/mega_moe_design.md
+  s_ba9643c90b5003::t_7af3fe1eb9c07b 70,80,88,94
+tests/ut/modules/powlu/test_powlu.py
+  s_ba9643c90b5003::t_f7470829e83605 1-57
+hyper_multicore/__init__.py
+  s_ba9643c90b5003::t_d836a5e412d5c1 31,34,43-45
+hyper_multicore/modules/powlu/functional.py
+  s_ba9643c90b5003::t_d836a5e412d5c1 1-85
+hyper_multicore/modules/mega_moe/backends/bf16/activation.py
+  s_ba9643c90b5003::t_d836a5e412d5c1 22,71-73
+hyper_multicore/ops/hyper_powlu/op_kernel/powlu.asc
+  s_ba9643c90b5003::t_1610c73e75a15b 1-22
+hyper_multicore/torch/csrc/powlu.cpp
+  s_ba9643c90b5003::t_18b34d59642d17 1-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "1b92626f4d143097fcdff19ad16249de63fbdcc5",
+  "prompts": {},
+  "sessions": {
+    "s_ba9643c90b5003": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a0cf-c7a4-7152-94d2-c5a153fb4b5d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Chenxi Qian <qcx02367502@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_1610c73e75a15b": 58,
+    "t_18b34d59642d17": 58,
+    "t_7af3fe1eb9c07b": 58,
+    "t_d836a5e412d5c1": 58,
+    "t_f7470829e83605": 58
+  }
+}
