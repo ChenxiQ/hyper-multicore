@@ -22,7 +22,10 @@ from unittest.mock import patch
 
 import torch
 
-from hyper_multicore import MegaMoeExperts, MegaMoeNumericsOptions, SiTUGLUParameters, SwiGLUParameters
+from hyper_multicore import (
+    MegaMoeExperts, MegaMoeNumericsOptions, MegaMoeRecomputeOptions,
+    PowLUParameters, SiTUGLUParameters, SwiGLUParameters,
+)
 from hyper_multicore.modules import module as multicore_module
 from hyper_multicore.modules.mega_moe import spec as mega_moe_spec
 
@@ -35,7 +38,7 @@ class TestActivation(TestCase):
 
     def test_parameters_are_immutable_picklable_and_replaceable(self):
         """Keep activation configs immutable and usable in resource manifests."""
-        for parameters in (SwiGLUParameters(), SiTUGLUParameters(beta=7.0)):
+        for parameters in (SwiGLUParameters(), SiTUGLUParameters(beta=7.0), PowLUParameters(power_adaptive_m=2.5)):
             self.assertEqual(pickle.loads(pickle.dumps(parameters)), parameters)
             self.assertEqual(hash(replace(parameters)), hash(parameters))
             with self.assertRaises(FrozenInstanceError):
@@ -47,6 +50,63 @@ class TestActivation(TestCase):
             SwiGLUParameters(1.0)  # pylint: disable=too-many-function-args
         with self.assertRaises(TypeError):
             SiTUGLUParameters()  # pylint: disable=missing-kwoa
+
+    def test_powlu_config(self):
+        """PowLU defaults to weighting after FC2 and keeps m in the resource identity."""
+        for value in (False, True, None, "1", 0, -1, 3, float("inf"), float("nan")):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "power_adaptive_m"):
+                PowLUParameters(power_adaptive_m=value)
+        layers = []
+        for m in (2.5, 2.5, 3.5):
+            layer = MegaMoeExperts(**_EXPERT_OPTIONS, activation=PowLUParameters(power_adaptive_m=m))
+            self.addCleanup(layer.close)
+            self.assertFalse(layer.apply_probs_before_fc2)
+            layers.append(layer)
+        with self.assertRaisesRegex(ValueError, "identical configuration"):
+            MegaMoeExperts.share_execution_resources(layers)
+        MegaMoeExperts.share_execution_resources(layers[:2])
+        for options, message in (
+            ({"precision": "mxfp8"}, "BF16"),
+            ({"shared_intermediate_size": 16}, "shared expert"),
+            ({"recompute_options": MegaMoeRecomputeOptions(activation=True)}, "recomputation"),
+        ):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
+                MegaMoeExperts(**_EXPERT_OPTIONS, activation=layers[0].activation, **options)
+
+    def test_powlu_explicit_numerics(self):
+        """PowLU follows SiTUGLU for omitted and explicit probability placement."""
+        for activation in (PowLUParameters(power_adaptive_m=2.5), SiTUGLUParameters(beta=4.0)):
+            for kwargs in ({}, {"partial_weight_grad_dtype": "float32"}, {"apply_probs_before_fc2": False},
+                           {"apply_probs_before_fc2": True}):
+                options = MegaMoeNumericsOptions(**kwargs)
+                layer = MegaMoeExperts(**_EXPERT_OPTIONS, activation=activation, numerics_options=options)
+                self.addCleanup(layer.close)
+                self.assertEqual(layer.apply_probs_before_fc2, kwargs.get("apply_probs_before_fc2", False))
+
+    def test_powlu_requires_a3(self):
+        """Reject A2 despite its common architecture and reject mismatched device identities."""
+        spec = {**_EXPERT_OPTIONS, "intermediate_size": 128,
+                "activation_parameters": PowLUParameters(power_adaptive_m=2.5),
+                "ep_group": None, "ep_size": 1, "local_num_tokens": 128, "initial_capacity_factor": None,
+                "apply_probs_before_fc2": True}
+        tensor = SimpleNamespace(device="npu:1", dtype=torch.bfloat16)
+        for arch, name, accepted in (
+            (2201, "Ascend910_9382", True), (2201, "Ascend910C", True),
+            (2201, "Ascend910B2", False), (3510, "Ascend950", False),
+            (3510, "Ascend910_9382", False), (2201, "", False),
+        ):
+            with (self.subTest(arch=arch, name=name), patch.object(torch, "npu", create=True) as npu,
+                  patch.object(torch, "device", return_value=SimpleNamespace(type="npu", index=1)),
+                  patch.object(mega_moe_spec, "query_npu_arch", return_value=arch),
+                  patch.object(mega_moe_spec, "get_device_core_spec", return_value=SimpleNamespace(num_cube_cores=24))):
+                npu.get_device_name.return_value = name
+                if accepted:
+                    bound = mega_moe_spec.bind_mega_moe_spec(spec, tensor)
+                    self.assertEqual(bound.architecture, arch)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Atlas A3"):
+                        mega_moe_spec.bind_mega_moe_spec(spec, tensor)
+                npu.get_device_name.assert_called_once_with(1)
 
     def test_parameter_boundaries(self):
         """Check SiTUGLU beta limits and the disabled linear branch."""

@@ -88,20 +88,21 @@ def can_reuse_backward_dispatch(cfg: RuntimeConfigC, num_experts: int, num_cores
         return False
     acts = cube[cube_out == _ACTIVATION_GRAD]
     gates = cube[cube_out == _INPUT_GRAD]
-    swiglu = vector[np.isin(kinds[vector], (TaskType.TASK_SWI_GLU_GRAD, TaskType.TASK_SITU_GLU_GRAD))]
-    splits = tasks["task_split_num"][swiglu]
-    if np.any(splits < num_experts) or np.any(splits % num_experts) or np.any(out[swiglu] != _SWIGLU_GRAD):
+    grad_types = (TaskType.TASK_SWI_GLU_GRAD, TaskType.TASK_SITU_GLU_GRAD, TaskType.TASK_POWLU_GRAD)
+    activation_grads = vector[np.isin(kinds[vector], grad_types)]
+    splits = tasks["task_split_num"][activation_grads]
+    if np.any(splits < num_experts) or np.any(splits % num_experts) or np.any(out[activation_grads] != _SWIGLU_GRAD):
         return False
-    experts = indices[swiglu] // (splits // num_experts)
+    experts = indices[activation_grads] // (splits // num_experts)
     thresholds = np.ctypeslib.as_array(cfg.all_event_num_triggers)
     triggers = tasks["trigger_event"][active]
     if np.any(triggers >= len(thresholds)):
         return False
     producers = np.bincount(triggers, minlength=len(thresholds))
     act_event = _joined_events(tasks, indices[acts] // num_cores, acts, producers, thresholds, num_experts)
-    swiglu_event = _joined_events(tasks, experts, swiglu, producers, thresholds, num_experts)
-    if act_event is None or swiglu_event is None:
+    activation_event = _joined_events(tasks, experts, activation_grads, producers, thresholds, num_experts)
+    if act_event is None or activation_event is None:
         return False
     dependency = tasks["dependent_event"]
-    return bool(np.all(dependency[swiglu] == act_event[experts])
-                and np.all(dependency[gates] == swiglu_event[indices[gates] // num_cores]))
+    return bool(np.all(dependency[activation_grads] == act_event[experts])
+                and np.all(dependency[gates] == activation_event[indices[gates] // num_cores]))

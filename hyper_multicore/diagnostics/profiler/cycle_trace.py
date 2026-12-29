@@ -84,6 +84,8 @@ TASK_TYPE_NAMES = {
     106: "SwiGLUGrad",
     147: "SiTUGLU",
     148: "SiTUGLUGrad",
+    155: "PowLU",
+    156: "PowLUGrad",
     107: "MhcPost",
     108: "MhcNormCast",
     109: "MhcProjection",
@@ -887,19 +889,29 @@ def _duration_trace_event(
     }
 
 
-def _separate_task_spans(
-    events: list[dict[str, Any]], span_descriptors: frozenset[int], cycle_frequency_mhz: float,
-) -> list[dict[str, Any]]:
-    """Display nested spans on the same track without double-counting the enclosing task."""
-    def task_key(event):
-        args = event["args"]
-        return event["pid"], event["tid"], args.get("invocation_id"), args["task_id"]
+def _task_span_key(event: Mapping[str, Any]) -> tuple[int, int, Any, int]:
+    """Group nested spans with the same task invocation on one trace track."""
+    args = event["args"]
+    return event["pid"], event["tid"], args.get("invocation_id"), args["task_id"]
 
+
+def _index_task_spans(
+    events: list[dict[str, Any]], span_descriptors: frozenset[int],
+) -> dict[tuple[int, int, Any, int], list[dict[str, Any]]]:
+    """Index duration spans by rank, track, invocation and enclosing task."""
     spans = {}
     for event in events:
         args = event["args"]
         if event["ph"] == "X" and args["desc_id"] in span_descriptors:
-            spans.setdefault(task_key(event), []).append(event)
+            spans.setdefault(_task_span_key(event), []).append(event)
+    return spans
+
+
+def _separate_task_spans(
+    events: list[dict[str, Any]], span_descriptors: frozenset[int], cycle_frequency_mhz: float,
+) -> list[dict[str, Any]]:
+    """Display nested spans on the same track without double-counting the enclosing task."""
+    spans = _index_task_spans(events, span_descriptors)
     if not spans:
         return events
 
@@ -910,7 +922,7 @@ def _separate_task_spans(
         if event["ph"] != "X" or args["desc_id"] < TASK_TYPE_DESC_BASE:
             result.append(event)
             continue
-        intervals = spans.get(task_key(event))
+        intervals = spans.get(_task_span_key(event))
         if intervals is None:
             result.append(event)
             continue

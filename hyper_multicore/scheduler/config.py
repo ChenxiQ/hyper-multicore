@@ -42,7 +42,8 @@ DEFAULT_DEPENDENCY_POLL_INTERVAL_US = 0
 FAST_DEPENDENCY_POLL_INTERVAL_US = 5
 EVENT_INVALID_ID         = 0xFFFFFFFF
 SITU_RUNTIME_PROTOCOL_VERSION = 2
-RUNTIME_PROTOCOL_VERSION = 3
+POWLU_RUNTIME_PROTOCOL_VERSION = 4
+RUNTIME_PROTOCOL_VERSION = 5
 
 
 def align_event_capacity(required_slots: int) -> int:
@@ -118,11 +119,28 @@ class TaskType(IntEnum):
     TASK_MX_BMM_REDUCE             = 154
     TASK_MX_RESTORE_DX             = 150
     TASK_MX_WRITE_WEIGHT_GRAD      = 151
-
+    TASK_POWLU                     = 155
+    TASK_POWLU_GRAD                = 156
 
 
 SITU_TASKS = (TaskType.TASK_SITU_GLU, TaskType.TASK_SITU_GLU_GRAD)
-ACTIVATION_TASKS = (TaskType.TASK_SWI_GLU, TaskType.TASK_SWI_GLU_GRAD, *SITU_TASKS)
+POWLU_TASKS = (TaskType.TASK_POWLU, TaskType.TASK_POWLU_GRAD)
+ACTIVATION_TASKS = (TaskType.TASK_SWI_GLU, TaskType.TASK_SWI_GLU_GRAD, *SITU_TASKS, *POWLU_TASKS)
+
+
+def activation_protocol(task_type: int) -> int:
+    """Return the activation family, with bit zero reserved for Pull."""
+    if task_type in POWLU_TASKS:
+        return POWLU_RUNTIME_PROTOCOL_VERSION
+    if task_type in SITU_TASKS:
+        return SITU_RUNTIME_PROTOCOL_VERSION
+    return 0
+
+
+def validate_activation_protocol(task_type: int, version: int) -> None:
+    """Require a single activation family for the whole runtime image."""
+    if task_type in ACTIVATION_TASKS and (version & ~1) != activation_protocol(task_type):
+        raise ValueError(f"{TaskType(task_type).name} incompatible with runtime protocol {version}")
 
 
 class EventType(IntEnum):
@@ -210,7 +228,7 @@ class EventDescC(ctypes.Structure):
 EVENT_PAIR_FLAG = 1 << 31
 
 
-def event_pair(cfg, slot: int, first: int, second: int) -> int:
+def event_pair(cfg: "RuntimeConfigC", slot: int, first: int, second: int) -> int:
     """Bind two independent counter prerequisites without adding a relay task."""
     pair = cfg.all_events[slot]
     pair.first_event, pair.second_event = first, second
@@ -398,11 +416,11 @@ def _validate_task_bounds(task: TaskDescC, descriptor_index: int) -> None:
         )
 
 
-def _validate_swiglu_task(task: TaskDescC, descriptor_index: int, group_size: int) -> None:
-    """Validate SwiGLU expert partition arithmetic."""
+def _validate_activation_task(task: TaskDescC, descriptor_index: int, group_size: int) -> None:
+    """Validate expert partitioning for the selected activation in either direction."""
     if task.task_split_num < group_size or task.task_split_num % group_size:
         raise ValueError(
-            f"SwiGLU task {descriptor_index} cannot be partitioned over {group_size} experts."
+            f"{TaskType(task.task_type).name} task {descriptor_index} cannot be partitioned over {group_size} experts."
         )
 
 
@@ -507,10 +525,9 @@ def validate_runtime_config(
             continue
         _validate_task_bounds(task, descriptor_index)
 
-        if task_type in SITU_TASKS and cfg.protocol_version < SITU_RUNTIME_PROTOCOL_VERSION:
-            raise ValueError("SiTUGLU task requires runtime protocol 2 or 3")
         if task_type in ACTIVATION_TASKS:
-            _validate_swiglu_task(task, descriptor_index, group_size)
+            validate_activation_protocol(task_type, cfg.protocol_version)
+            _validate_activation_task(task, descriptor_index, group_size)
         elif task_type == TaskType.TASK_GROUPED_MATMUL:
             _validate_gmm_task(task, descriptor_index, num_cube_cores * local_experts)
         else:
@@ -529,8 +546,8 @@ def configure_ready_handshake(cfg: RuntimeConfigC, tsv: TaskSplitValue) -> None:
     if completion_event + ATOMIC_ADD_VALUE_LEN > cfg.event_capacity:
         raise ValueError("ready handshake event exceeds event_capacity.")
     cfg.ready_event = ready_event if tsv.ep > 1 else 0
-    # Bit 0 selects pull completion; bit 1 opts into SiTUGLU task dispatch.
-    cfg.protocol_version = (cfg.protocol_version & SITU_RUNTIME_PROTOCOL_VERSION) | int(tsv.dispatch_mode == "pull")
+    # Preserve the activation family when updating the Pull completion bit.
+    cfg.protocol_version = (cfg.protocol_version & ~1) | int(tsv.dispatch_mode == "pull")
     cfg.completion_event = completion_event if tsv.dispatch_mode == "pull" else 0
     cfg.all_event_num_triggers[ready_event] = 1
     cfg.all_event_num_triggers[completion_event] = cfg.num_workers

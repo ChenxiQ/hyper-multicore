@@ -38,7 +38,7 @@ using AscendC::GetTPipePtr;
 #include "hyper_multicore/ops/runtime/runtime_config.hpp"
 #include "hyper_multicore/ops/runtime/runtime_storage_bounds_host.h"
 
-#include "hyper_multicore/ops/common/swiglu_task_options.h"
+#include "hyper_multicore/ops/common/activation_task_options.h"
 #include "hyper_multicore/ops/common/mega_moe/probability_abi.h"
 
 

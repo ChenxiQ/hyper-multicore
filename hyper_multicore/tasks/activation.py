@@ -22,7 +22,7 @@ from enum import IntEnum
 from hyper_multicore.scheduler.config import (
     TaskDescC, TensorDescC, RuntimeConfigC,
     TaskAiCoreType, TaskType, TaskSplitValue,
-    MAX_TENSOR_DIMS, SITU_TASKS, SITU_RUNTIME_PROTOCOL_VERSION,
+    MAX_TENSOR_DIMS, activation_protocol,
 )
 from hyper_multicore.scheduler.graph import OperatorNode, OpType
 from hyper_multicore.tasks.task_base import FillConfig
@@ -34,6 +34,8 @@ ACTIVATION_TASK_TYPES = {
     OpType.SWIGLU_GRAD: TaskType.TASK_SWI_GLU_GRAD,
     OpType.SITU_GLU: TaskType.TASK_SITU_GLU,
     OpType.SITU_GLU_GRAD: TaskType.TASK_SITU_GLU_GRAD,
+    OpType.POWLU: TaskType.TASK_POWLU,
+    OpType.POWLU_GRAD: TaskType.TASK_POWLU_GRAD,
 }
 
 
@@ -114,10 +116,10 @@ class ActivationFillConfig(FillConfig):
         """
         task_type = ACTIVATION_TASK_TYPES[op.op_type]
         clamp_bits = encode_activation_bound(self.clamp_limit, name="clamp_limit")
-        if task_type in SITU_TASKS:
-            if clamp_bits or self.clamp_after_activation:
-                raise ValueError("SiTUGLU does not support SwiGLU clipping")
-            cfg.protocol_version |= SITU_RUNTIME_PROTOCOL_VERSION
+        family = activation_protocol(task_type)
+        if family and (clamp_bits or self.clamp_after_activation):
+            raise ValueError(f"{op.name} does not support SwiGLU clipping")
+        cfg.protocol_version |= family
 
         num_triggers = getattr(op, "compact_lanes", tsv.per_expert_seq // op.split_value)
         task_num     = op.task_num

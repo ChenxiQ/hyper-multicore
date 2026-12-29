@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import struct
 
-from hyper_multicore.modules.mega_moe.numerics import SiTUGLUParameters, SwiGLUParameters
+from hyper_multicore.modules.mega_moe.numerics import ActivationParameters, PowLUParameters, SiTUGLUParameters
 from hyper_multicore.scheduler.graph import OperatorNode, OpType, SplitSpec, TensorSpec
 from hyper_multicore.tasks.activation import ActivationFillConfig
 
@@ -27,12 +27,16 @@ from .forward.tiling_tables import get_swiglu_tiling_bytes
 
 
 def build_activation_node(
-    activation_parameters: SwiGLUParameters | SiTUGLUParameters, *, backward: bool,
+    activation_parameters: ActivationParameters, *, backward: bool,
     inputs: list[TensorSpec], outputs: list[TensorSpec], param_positions: list[int],
     split_value: int, tiling_position: int,
 ) -> OperatorNode:
     """Build the concrete BF16 operator node for the selected activation."""
-    if isinstance(activation_parameters, SiTUGLUParameters):
+    if isinstance(activation_parameters, PowLUParameters):
+        kind = OpType.POWLU_GRAD if backward else OpType.POWLU
+        label = "PowLU"
+        fill_config = ActivationFillConfig()
+    elif isinstance(activation_parameters, SiTUGLUParameters):
         kind = OpType.SITU_GLU_GRAD if backward else OpType.SITU_GLU
         label = "SiTUGLU"
         fill_config = ActivationFillConfig()
@@ -56,9 +60,11 @@ def build_activation_node(
     )
 
 
-def prepare_activation_tiling(parameters: SwiGLUParameters | SiTUGLUParameters, *, backward: bool,
+def prepare_activation_tiling(parameters: ActivationParameters, *, backward: bool,
                               rows_per_task: int, intermediate_size: int, num_cube_cores: int) -> bytes:
     """Build the activation payload for the active workers in the online plan."""
+    if isinstance(parameters, PowLUParameters):
+        return struct.pack("<f", parameters.power_adaptive_m)
     if isinstance(parameters, SiTUGLUParameters):
         parameters.validate_bf16()
         if intermediate_size % 16:

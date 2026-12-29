@@ -56,6 +56,7 @@ from hyper_multicore.scheduler.graph import ComputeGraph
 from hyper_multicore.tasks.gmm import GroupedMatmulTaskMode
 
 from ...diagnostics import REPLICA_TRACE_STAGES, _mega_moe_owner_options, _adapt_mega_moe_diagnostic_graph
+from ...numerics import PowLUParameters
 from ...probability import (
     PROBABILITY_POSITION_FORWARD, PROBABILITY_POSITION_BACKWARD,
 )
@@ -70,7 +71,11 @@ from .activation import prepare_activation_tiling
 
 @dataclass(frozen=True)
 class MegaMoePlan:
-    """Rank-local schedules and tiling tensors for forward and backward."""
+    """Rank-local schedules and tiling tensors for forward and backward.
+
+    swiglu_tiling and swiglu_grad_tiling retain the operator schema names
+    for the selected activation's forward and backward records (ports 18 and 24).
+    """
 
     spec: MegaMoeSpec
     forward_graph: ComputeGraph
@@ -178,11 +183,21 @@ def _communication_splits(spec: MegaMoeSpec, explicit_queues: bool) -> tuple[int
     return dispatch_split, combine_split
 
 
+def _validate_activation_plan(spec: MegaMoeSpec) -> None:
+    """Check PowLU prerequisites even for plans constructed without the public module."""
+    if isinstance(spec.activation_parameters, PowLUParameters):
+        if spec.architecture != 2201 or spec.precision != "bf16":
+            raise ValueError("PowLU requires NPU_ARCH=2201 and BF16")
+        if spec.recompute.activation:
+            raise ValueError("BF16 PowLU currently requires saved activations")
+
+
 def _build_runtime_artifacts(
     spec: MegaMoeSpec, weight_grad_dtype: torch.dtype | None = None, *,
     replica_pipeline: bool = False, reserve_merge_workers: bool = False,
 ) -> tuple[Any, Any, Any, Any]:
     """Build forward/backward graphs and their serialized RuntimeConfig objects."""
+    _validate_activation_plan(spec)
     explicit_queues = _uses_explicit_queues(spec)
     task_values = _build_task_values(spec)
     dispatch_split, combine_split = _communication_splits(spec, explicit_queues)

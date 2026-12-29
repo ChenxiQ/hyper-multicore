@@ -67,8 +67,39 @@ combine 需要 dX。实际并行度还取决于任务填充、任务依赖事件
 
 公开 `activation` 在构造时确定，内部以不可变 `activation_parameters` 经资源配置传入 spec 和 plan。
 [BF16 激活模块](../../hyper_multicore/modules/mega_moe/backends/bf16/activation.py) 负责前后向节点构建和在线 tiling，现有 DAG 继续连接相同的张量端口。
-BF16 worker 使用对应的上游激活内核。SiTUGLU 前反向任务通过各自的激活 tiling 读取两个 FP32 参数，动态尾块只调整任务内的实际行数。
+BF16 worker 对 SwiGLU 和 SiTUGLU 使用上游激活内核，对 PowLU 复用[独立算子](../powlu.md)的设备计算类。SiTUGLU 前反向任务通过各自的激活 tiling 读取两个 FP32 参数，动态尾块只调整任务内的实际行数。
 EP 配置一致性检查比较激活参数，反向保留对应前向的 plan。
+
+PowLU 使用前向任务 155、反向任务 156，保留 activation 别名和原有的专家行分块。
+协议低位表示 Pull，普通激活、SiTUGLU 和 PowLU 分别使用 0/1、2/3 和 4/5。
+前向输入为端口 7，输出为 8。反向输入为 8、9，输出为 10。
+仅在 FC2 前加权时，激活任务附加前向端口 16 和反向端口 25 的概率别名。
+公共概率处理逻辑读取 received_p，反向写 received_dp。端口 5 保留实际 FC2 输入供 w2_grad 使用。
+
+[激活启动校验](../../hyper_multicore/ops/common/mega_moe/activation_launch.h)在 BF16 Worker 按方向分发前执行。
+前向从端口 18、反向从端口 24 取得参数记录，偏移均为零。任务方向和激活家族必须与本次执行一致。
+Worker 检查记录指针，并按 64 位字节数校验长度，然后才读取参数或修改尾块。
+SiTUGLU 使用 8 字节只读记录。SwiGLU 每条记录 80 字节，须容纳默认记录和每个 AIV 的尾块记录，
+当前 AIV 编号必须小于 RuntimeHeader 的 `num_workers`。
+
+PowLU 的前反向各使用一条 4 字节只读记录，内容为小端 FP32 的 m。绑定时检查实际 SoC 和 `NPU_ARCH=2201`，
+仅支持 Atlas A3系列产品。主机与设备实现需配套安装。
+
+三种激活共用分片校验和[任务迭代选项](../../hyper_multicore/ops/common/activation_task_options.h)。
+`ActivationTaskIteration` 的分块模式编码为 0，常驻模式编码为 2。BF16 计划保留
+`swiglu_tiling` 和 `swiglu_grad_tiling` 两个历史字段名，分别承载所选激活的前、反向记录。
+记录内容由任务类型决定，端口编号和序列化布局保持不变。
+
+[激活分发器](../../hyper_multicore/ops/common/mega_moe/activation.h) 在前反向共用同一套专家行分块和尾块处理。
+只有 SwiGLU 更新可写尾块记录。[PowLU 适配器](../../hyper_multicore/ops/common/mega_moe/powlu/adapter.h)
+对当前区间调用设备计算类的 `Process(0, 1)`，避免再次按全局核编号分片。
+每个非空区间创建局部 TPipe，退出前完成所有流水线操作。
+门函数、导数、行列分块和 UB 用量见 [PowLU 设计](powlu_design.md)。
+
+三种激活都输出 BF16。FC2 前加权时，Worker 调用
+[RoutingProbabilityTile](../../hyper_multicore/ops/common/mega_moe/routing_probabilities.h)
+完成概率乘法。反向按块重算 BF16 激活，由该公共逻辑归约路由梯度并将加权后的 BF16 梯度传给激活反向。
+FC2 后加权时，激活任务不接触概率工作区。
 
 BF16 的 plan 将实际 H/I 传给 GMM 与 SwiGLU tiling 准备逻辑。
 当前[前向 tiling](../../hyper_multicore/modules/mega_moe/backends/bf16/forward/tiling_tables.py)和

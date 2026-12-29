@@ -71,6 +71,29 @@ def test_mega_moe_probability_positions(
 
 @arg_mark(plat_marks=["platform_ascend910b"], level_mark="level1", card_mark="allcards",
           essential_mark="unessential")
+def test_mega_moe_powlu(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Check weighted PowLU outputs and all gradients on two Atlas A3 devices."""
+    _run_powlu_worker(monkeypatch, tmp_path, "test_powlu")
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level1", card_mark="allcards",
+          essential_mark="unessential")
+def test_mega_moe_powlu_shapes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Check packed rows, task boundaries and split-column route gradients on two devices."""
+    _run_powlu_worker(monkeypatch, tmp_path, "test_powlu_shapes")
+
+
+def _run_powlu_worker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str) -> None:
+    """Require both ranks to complete the PowLU matrix on Atlas A3."""
+    result = _run_acceptance_worker(monkeypatch, tmp_path, case, 2, "_test_mega_moe_dynamic_tokens.py")
+    statuses = {rank["status"] for rank in result["ranks"]}
+    if statuses == {"unsupported"}:
+        pytest.skip("PowLU requires Atlas A3 (ascend910_93, NPU_ARCH=2201)")
+    assert statuses == {"passed"}
+
+
+@arg_mark(plat_marks=["platform_ascend910b"], level_mark="level1", card_mark="allcards",
+          essential_mark="unessential")
 def test_mega_moe_numerical_modes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Check all six probability/clamp modes and full gradients with real checkpoint replay."""
     _run_acceptance_worker(

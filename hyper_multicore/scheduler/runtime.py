@@ -28,6 +28,7 @@ from hyper_multicore.scheduler.config import (
     EventDescC,
     RuntimeConfigC,
     TaskDescC,
+    validate_activation_protocol,
 )
 
 from hyper_multicore.scheduler.worker_queues import EXPLICIT_QUEUE_LAYOUTS, serialize_worker_queues
@@ -195,7 +196,9 @@ def serialize_runtime_config(cfg: RuntimeConfigC) -> bytes:
     if validator is not None:
         tasks = cfg.all_tasks
         for index in range(capacity):
-            validator(tasks[index])
+            task = tasks[index]
+            validate_activation_protocol(task.task_type, cfg.protocol_version)
+            validator(task)
     event_capacity = len(cfg.all_event_num_triggers)
     if len(cfg.all_events) != event_capacity:
         raise ValueError("runtime event and trigger arrays must have equal capacity")

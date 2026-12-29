@@ -29,7 +29,8 @@ import torch.distributed as dist
 
 from hyper_multicore import shmem
 from hyper_multicore.modules.mega_moe.numerics import (
-    MegaMoeNumericsOptions, SiTUGLUParameters, SwiGLUParameters, validate_mxfp8_activation,
+    ActivationParameters, MegaMoeNumericsOptions, PowLUParameters, SwiGLUParameters,
+    validate_mxfp8_activation,
 )
 from hyper_multicore.experimental import MegaMoeSchedulerOptions, MegaMoeTuningOptions
 
@@ -88,12 +89,12 @@ def _validate_precision_schedule(precision, scheduler):
 
 
 def _resolve_activation_parameters(
-    activation: SwiGLUParameters | SiTUGLUParameters | None,
-) -> SwiGLUParameters | SiTUGLUParameters:
+    activation: ActivationParameters | None,
+) -> ActivationParameters:
     """Resolve the default and validate the selected activation type."""
     activation_parameters = SwiGLUParameters() if activation is None else activation
-    if not isinstance(activation_parameters, (SwiGLUParameters, SiTUGLUParameters)):
-        raise TypeError("activation must be SwiGLUParameters, SiTUGLUParameters or None")
+    if not isinstance(activation_parameters, ActivationParameters):
+        raise TypeError("activation must be SwiGLUParameters, SiTUGLUParameters, PowLUParameters or None")
     return activation_parameters
 
 
@@ -163,6 +164,8 @@ def _resolve_token_reduction(numerics, tuning, defaults):
 def _resolve_expert_options(precision, activation, numerics_options, tuning_options, preset, recompute, *, shared):
     """Validate options that bind numerical semantics and scheduling for the module."""
     numerics, tuning = _validate_expert_options(precision, numerics_options, tuning_options)
+    if isinstance(activation, PowLUParameters) and (shared or precision != "bf16"):
+        raise ValueError("PowLU requires BF16 routed experts without a fused shared expert")
     transport = requested_transport()
     indexed = precision == "mxfp8" and numerics.apply_probs_before_fc2 and transport != "mte"
     replica = tuning.expert_placement is not None
@@ -502,7 +505,7 @@ class MegaMoeExperts(MulticoreModule):
         top_k: int,
         ep_group: Any | None = None,
         precision: str = "bf16",
-        activation: SwiGLUParameters | SiTUGLUParameters | None = None,
+        activation: ActivationParameters | None = None,
         numerics_options: MegaMoeNumericsOptions | None = None,
         tuning_options: MegaMoeTuningOptions | None = None,
         recompute_options: MegaMoeRecomputeOptions | None = None,
@@ -525,6 +528,7 @@ class MegaMoeExperts(MulticoreModule):
             precision: ``"bf16"`` for standard weights or ``"mxfp8"`` / ``"block_fp8"`` for external MX roots.
             activation: Immutable algorithm parameters. None selects ordinary SwiGLU.
                 SiTUGLUParameters requires an arch22 or arch35 BF16 backend.
+                PowLUParameters requires Atlas A3 BF16 routed experts without a fused shared expert.
             numerics_options: Probability placement, token reduction and partial-gradient precision.
                 None uses after-FC2 probability weighting and native partial dW.
             tuning_options: Public experimental tuning controls, imported from
@@ -612,7 +616,7 @@ class MegaMoeExperts(MulticoreModule):
         return self._weight_precision
 
     @property
-    def activation(self) -> SwiGLUParameters | SiTUGLUParameters:
+    def activation(self) -> ActivationParameters:
         """Return the immutable activation parameters fixed for this executor."""
         return self._resource_group.specification["activation_parameters"]
 

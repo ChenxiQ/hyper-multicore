@@ -28,7 +28,8 @@ constexpr uint32_t MIN_CUBE_WORKER_CAPACITY = 24;
 constexpr uint32_t MIN_GROUP_LIST_CAPACITY = 512;
 constexpr uint32_t ATOMIC_ADD_VALUE_LEN = 8;
 constexpr uint32_t SITU_RUNTIME_PROTOCOL_VERSION = 2;
-constexpr uint32_t RUNTIME_PROTOCOL_VERSION = 3;
+constexpr uint32_t POWLU_RUNTIME_PROTOCOL_VERSION = 4;
+constexpr uint32_t RUNTIME_PROTOCOL_VERSION = 5;
 
 constexpr uint32_t GROUP_LIST_CACHE_LINE_BYTES = 128;
 
@@ -121,6 +122,8 @@ enum class TaskType : uint32_t {
   TASK_MX_BMM_REDUCE = 154,
   TASK_MX_RESTORE_DX = 150,
   TASK_MX_WRITE_WEIGHT_GRAD = 151,
+  TASK_POWLU = 155,
+  TASK_POWLU_GRAD = 156,
 };
 
 enum class EventType : uint32_t {

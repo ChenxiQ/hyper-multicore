@@ -123,8 +123,7 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
 
   __aicore__ inline void ExecuteComputeKernel(TaskDesc task_desc) {
     if (!IsMoeTaskOptionsValid(task_desc, WORKSPACE_IDX)) AscendC::Trap();
-    ValidateSituLaunch(task_desc, TaskType::TASK_SITU_GLU_GRAD, 24,
-                       this->runtimeConfigPtr, input_list[TILING_IDX]);
+    ValidateActivationLaunch<true>(task_desc, input_list, this->runtimeConfigPtr, input_list[TILING_IDX]);
     switch (task_desc.task_type) {
       case TaskType::TASK_BEGIN_TASK_GRAPH:
         break;
@@ -150,9 +149,10 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
         ExecuteMoeShmemGetMem<DTYPE_DISPATCH_TARGET>(task_desc, input_list, input_list[TILING_IDX]);
 #endif
         break;
+      case TaskType::TASK_POWLU_GRAD:
       case TaskType::TASK_SITU_GLU_GRAD:
       case TaskType::TASK_SWI_GLU_GRAD:
-        ExecuteActivationGrad(task_desc);
+        ActivationDispatcher::Run<true>(*this, task_desc, input_list, this->runtimeConfigPtr);
         break;
       default:
         break;
@@ -160,6 +160,7 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
   }
 
  private:
+  friend struct ActivationDispatcher;
   const __gm__ MulticoreMoE::ReplicaLaunch *replica_launch_ = nullptr;
   CycleTraceRecorder *replica_trace_ = nullptr;
   const __gm__ MulticoreMoE::ReplicaGradientBandRecord *gradient_bands_[2] = {nullptr, nullptr};
@@ -188,26 +189,6 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
     }
   }
 
-  __aicore__ inline void ExecuteActivationGrad(const TaskDesc &task) {
-    if (!IsSituGluTask(task) && !task.inputs[0].dynamic_shape && !task.outputs[0].dynamic_shape) return;
-    const auto range = GetActivationRows(task, task.inputs[0], input_list, this->runtimeConfigPtr);
-    for (int64_t row = range.first; row < range.end; row += range.stride) {
-      const int64_t rows = range.end - row < task.task_split_value ? range.end - row : task.task_split_value;
-      GM_ADDR tiling = input_list[task.tiling_data_position] + task.tiling_data_offset;
-      if (!IsSituGluTask(task) && rows < task.task_split_value) {
-        tiling = input_list[task.tiling_data_position] + 80 * (AscendC::GetBlockIdx() + 1);
-        auto *tail = reinterpret_cast<__gm__ SwiGluTilingData *>(tiling);
-        tail->rowLen = rows;
-        tail->baseRowLen = rows < SWIGLU_DYNAMIC_TAIL_BASE_ROW_LIMIT ? rows : SWIGLU_DYNAMIC_TAIL_BASE_ROW_LIMIT;
-        cacheWriteThrough(tiling + SWIGLU_DYNAMIC_FIELDS_OFFSET, SWIGLU_DYNAMIC_FIELDS_BYTES);
-        PipeBarrier<PIPE_ALL>();
-      }
-      RunActivationTile(task, row, rows, ActivationOperand(input_list, task.inputs[0], row),
-                        ActivationOperand(input_list, task.inputs[1], row),
-                        ActivationOperand(input_list, task.outputs[0], row), tiling);
-    }
-  }
-
   __aicore__ inline void RunActivationTile(const TaskDesc &task, int64_t row, int64_t rows,
                                            GM_ADDR gradient, GM_ADDR input, GM_ADDR output, GM_ADDR tiling) {
     const auto params = IsSituGluTask(task) ? ReadSituParameters(tiling) : SituParameters{};
@@ -228,6 +209,10 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
             ProbabilityPlane(input_list[aux.input_position], aux.dim[1], ProbabilityLayout::RECEIVED_GRADIENT) +
                 row * sizeof(float), rows, width);
       }
+    }
+    if (IsPowLUTask(task)) {
+      RunPowLUTile<true>(input, gradient, output, rows, task.inputs[0].dim[1], tiling);
+      return;
     }
     if (IsSituGluTask(task)) {
       RunSiTUGlu<true>(input, gradient, output, rows, task.inputs[0].dim[1], params);
