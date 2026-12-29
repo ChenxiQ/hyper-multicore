@@ -19,7 +19,6 @@ from __future__ import annotations
 import struct
 
 from hyper_multicore.modules.mega_moe.numerics import ActivationParameters, PowLUParameters, SiTUGLUParameters
-from hyper_multicore.modules.powlu.coefficients import gradient_table
 from hyper_multicore.scheduler.graph import OperatorNode, OpType, SplitSpec, TensorSpec
 from hyper_multicore.tasks.activation import ActivationFillConfig
 
@@ -65,12 +64,7 @@ def prepare_activation_tiling(parameters: ActivationParameters, *, backward: boo
                               rows_per_task: int, intermediate_size: int, num_cube_cores: int) -> bytes:
     """Build the activation payload for the active workers in the online plan."""
     if isinstance(parameters, PowLUParameters):
-        # Keep the optional table aligned to a 32-byte DMA block.
-        m = float(parameters.power_adaptive_m)
-        header = struct.pack("<f28x", m)
-        if not backward:
-            return header
-        return header + gradient_table(m).numpy().astype("<f4", copy=False).tobytes()
+        return struct.pack("<f", parameters.power_adaptive_m)
     if isinstance(parameters, SiTUGLUParameters):
         parameters.validate_bf16()
         if intermediate_size % 16:

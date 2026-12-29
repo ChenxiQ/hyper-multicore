@@ -182,7 +182,7 @@ python -m pytest tests/torch/test_mega_moe.py --collect-only -q
 ### 单用例
 
 ```bash
-# 单卡 PowLU 正反向，覆盖 1280 四行前向、双行反向、尾行和跨列归约。
+# 单卡 PowLU 正反向，覆盖 1280 四行前向、双行反向、尾行和跨列分块。
 export ASCEND_RT_VISIBLE_DEVICES=0
 python -m pytest tests/ut/modules/powlu -q
 python -m pytest tests/torch/test_powlu.py -v -s
@@ -204,9 +204,9 @@ python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_powlu -v -s
 python -m pytest tests/torch/test_mega_moe.py::test_mega_moe_powlu_shapes -v -s
 ```
 
-单卡 `test_powlu_parity` 在 I=1280 和 2560 另外检查提前舍入、零权重、FP32 相消及查表边界。
-定向输入用 FP64 自动微分作参考，单独收紧 dp 的比较容差。双卡 `test_mega_moe_powlu` 在
-m=2.5 时构造一个零权重槽，让两个提前舍入后相同的激活相减，检查非零路由梯度。
+单卡 `test_powlu_parity` 覆盖五档 m、空批次、零点导数及非默认流。用 FP64 自动微分作参考，
+检查 BF16 输出和两路输入梯度。双卡 `test_mega_moe_powlu` 及宽形状测试均覆盖默认 FC2 后加权和显式前加权。
+常规测试在 m=2.5 时构造两个零权重槽，分别检查 BF16 舍入后相消和保留非零路由梯度。
 
 `test_mega_moe_powlu_shapes` 覆盖 H=4096、I=1280/2048/2560。I=2560 时让一个专家的
 路由梯度仅由最后 512 列贡献，检查跨列累加。另用 H=512、I=1280 控制各专家收到的行数，

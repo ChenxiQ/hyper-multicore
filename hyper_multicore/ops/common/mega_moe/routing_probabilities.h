@@ -8,7 +8,7 @@
 
 namespace MulticoreRuntime {
 
-// Operate after the existing SwiGLU kernel's BF16 store. This preserves both
+// Operate after the activation kernel's BF16 store. This preserves both
 // rounding boundaries of (activation_bf16 * probability_fp32).to(bfloat16).
 // Tile boundaries drain pending GM stores before UB reuse.
 template <typename T>

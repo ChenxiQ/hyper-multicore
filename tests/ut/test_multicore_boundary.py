@@ -78,12 +78,12 @@ assert 'torch_npu' not in sys.modules
         """
         self.assertCountEqual(multicore.__all__, [
             "MegaMhc", "MegaGate", "MegaMoeExperts", "MegaMoeNumericsOptions", "MegaMoeRecomputeOptions",
-            "MegaKernelDiagnostics", "SwiGLUParameters", "SiTUGLUParameters", "PowLUParameters", "weighted_powlu",
+            "MegaKernelDiagnostics", "SwiGLUParameters", "SiTUGLUParameters", "PowLUParameters", "powlu",
             "prepare_mega_kernel_diagnostics", "validate_mega_kernel_diagnostic_contract",
         ])
         self.assertTrue(callable(multicore.prepare_mega_kernel_diagnostics))
         for name in ("MegaMhc", "MegaGate", "MegaMoeExperts", "MegaMoeNumericsOptions", "MegaMoeRecomputeOptions",
-                     "SwiGLUParameters", "SiTUGLUParameters", "PowLUParameters", "weighted_powlu"):
+                     "SwiGLUParameters", "SiTUGLUParameters", "PowLUParameters", "powlu"):
             self.assertTrue(callable(getattr(multicore, name)))
         for name in ("MhcState", "MegaMhcOutput", "GateOutput", "GateBackend"):
             self.assertFalse(hasattr(multicore, name))

@@ -186,8 +186,8 @@ def _communication_splits(spec: MegaMoeSpec, explicit_queues: bool) -> tuple[int
 def _validate_activation_plan(spec: MegaMoeSpec) -> None:
     """Check PowLU prerequisites even for plans constructed without the public module."""
     if isinstance(spec.activation_parameters, PowLUParameters):
-        if spec.architecture != 2201 or spec.precision != "bf16" or not spec.apply_probs_before_fc2:
-            raise ValueError("PowLU requires NPU_ARCH=2201, BF16 and apply_probs_before_fc2=True")
+        if spec.architecture != 2201 or spec.precision != "bf16":
+            raise ValueError("PowLU requires NPU_ARCH=2201 and BF16")
         if spec.recompute.activation:
             raise ValueError("BF16 PowLU currently requires saved activations")
 

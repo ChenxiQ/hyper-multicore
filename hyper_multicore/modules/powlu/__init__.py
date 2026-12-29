@@ -13,9 +13,15 @@
 # limitations under the License.
 # ============================================================================
 
-"""Weighted PowLU device operations and shared coefficient generation."""
+"""PowLU parameter and device validation."""
 
 
 def is_powlu_device(architecture: int, name: str) -> bool:
     """Atlas A3 shares NPU_ARCH=2201 with A2. Check the device name as well."""
     return architecture == 2201 and name.lower().startswith(("ascend910_93", "ascend910c"))
+
+
+def validate_power(value: float) -> None:
+    """Only the five validated exponents are supported."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value not in (1, 2, 2.5, 3.5, 7):
+        raise ValueError("PowLU power_adaptive_m must be one of 1, 2, 2.5, 3.5, 7")

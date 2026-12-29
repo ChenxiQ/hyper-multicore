@@ -14,8 +14,7 @@ namespace MulticoreRuntime {
 // The launch tiling carries the byte count of a separate UINT8 activation input.
 constexpr int64_t SWIGLU_RECORD_BYTES = 80;
 constexpr int64_t SITU_PARAMETER_BYTES = 2 * sizeof(float);
-constexpr int64_t POWLU_HEADER_BYTES = 32;
-constexpr int64_t POWLU_TABLE_BYTES = 2 * 8192 * sizeof(float);
+constexpr int64_t POWLU_PARAMETER_BYTES = sizeof(float);
 
 // Called before the worker's direction-specific switch. Non-activation tasks
 // must not inspect activation ports or pay for runtime/launch metadata reads.
@@ -47,7 +46,7 @@ __aicore__ inline bool IsActivationLaunchValid(const TaskDesc &task, GM_ADDR *in
            family == SITU_RUNTIME_PROTOCOL_VERSION && bytes == SITU_PARAMETER_BYTES;
   }
   return kind == (Backward ? TaskType::TASK_POWLU_GRAD : TaskType::TASK_POWLU) &&
-         family == POWLU_RUNTIME_PROTOCOL_VERSION && bytes == POWLU_HEADER_BYTES + (Backward ? POWLU_TABLE_BYTES : 0);
+         family == POWLU_RUNTIME_PROTOCOL_VERSION && bytes == POWLU_PARAMETER_BYTES;
 }
 
 }  // namespace MulticoreRuntime

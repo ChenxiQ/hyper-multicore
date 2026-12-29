@@ -89,29 +89,20 @@ class TestTaskContracts(unittest.TestCase):
                         serialize_runtime_config(cfg)
 
     def test_powlu_tiling(self):
-        """Check every positive and negative compensation coefficient against a direct FP64 reference."""
-        grid = torch.arange(128, dtype=torch.float64) / 128 + 1
-        magnitude = (torch.exp2(torch.arange(-18, 14, dtype=torch.float64))[:, None] * grid).flatten()
-        gate = torch.cat((magnitude, -magnitude))
-        index = ((gate.abs().float().view(torch.int32) >> 16) + 4096 * (gate < 0)).long() % 8192
+        """Both directions use a single FP32 exponent and no probability table."""
         for m in (1.0, 2.0, 2.5, 3.5, 7.0):
             with self.subTest(m=m):
                 spec = replace(self.spec(), activation_parameters=PowLUParameters(power_adaptive_m=m))
                 plan = build_mega_moe_plan(spec, "cpu")
-                header = struct.pack("<f28x", m)
-                self.assertEqual(bytes(plan.swiglu_tiling.tolist()), header)
-                record = plan.swiglu_grad_tiling
-                self.assertEqual(record.numel(), 65568)
-                self.assertEqual(bytes(record[:32].tolist()), header)
-                high, low = record[32:].view(torch.float32).chunk(2)
-                t = torch.where(gate > 0, gate, 1.0)
-                ref = torch.where(gate > 0, t.pow(m / (1 + t.sqrt())), gate) * gate.sigmoid()
-                self.assertTrue(torch.equal(high[index], ref.bfloat16().float()))
-                torch.testing.assert_close(high[index].double() + low[index].double(), ref, rtol=3e-10, atol=1e-18)
+                record = struct.pack("<f", m)
+                self.assertEqual(bytes(plan.swiglu_tiling.tolist()), record)
+                self.assertEqual(bytes(plan.swiglu_grad_tiling.tolist()), record)
 
-    def test_powlu_preserves_weighted_schedule(self):
-        """Only activation IDs and protocol family change from the weighted SiTUGLU graph."""
+    def test_powlu_preserves_activation_schedule(self):
+        """Both placements have the same schedule as SiTUGLU after normalizing IDs."""
         for topology in (self.spec(), self.spec("pull"), replace(self.spec(), expert_weight_layout="EOI"),
+                         replace(self.spec(), apply_probs_before_fc2=False),
+                         replace(self.spec("pull"), apply_probs_before_fc2=False),
                          replace(self.spec(), local_num_tokens=131072, lowering="compact")):
             spec = replace(topology, activation_parameters=PowLUParameters(power_adaptive_m=2.5))
             base = replace(topology, activation_parameters=SiTUGLUParameters(beta=4.0))
@@ -122,11 +113,14 @@ class TestTaskContracts(unittest.TestCase):
                 (bwd, bc, ref_bc, TaskType.TASK_POWLU_GRAD, "PowLUGrad", [8, 9, 10, 25]),
             ):
                 op = graph.get_op("activation")
-                self.assertEqual(op.param_positions, ports)
+                self.assertEqual(op.param_positions, ports if spec.apply_probs_before_fc2 else ports[:-1])
                 self.assertEqual(op.diagnostic_stage_name, label)
                 self.assertEqual(cfg.protocol_version, 4 + int(spec.dispatch_mode == "pull"))
-                self.assertEqual(op.tensor_effects[0].reads, ("received_p",))
-                self.assertEqual(op.tensor_effects[0].writes, ("received_dp",) if cfg is bc else ())
+                if spec.apply_probs_before_fc2:
+                    self.assertEqual(op.tensor_effects[0].reads, ("received_p",))
+                    self.assertEqual(op.tensor_effects[0].writes, ("received_dp",) if cfg is bc else ())
+                else:
+                    self.assertFalse(op.tensor_effects)
                 tasks = [task for task in cfg.all_tasks if task.task_type == kind]
                 self.assertEqual(len(tasks), op.task_num)
                 self.assertTrue(tasks)
@@ -142,7 +136,7 @@ class TestTaskContracts(unittest.TestCase):
     def test_powlu_plan_rejections(self):
         """Reject unsupported BF16 plans and malformed scalar operands before launch."""
         spec = replace(self.spec(), activation_parameters=PowLUParameters(power_adaptive_m=3.5))
-        for override in ({"architecture": 3510}, {"precision": "mxfp8"}, {"apply_probs_before_fc2": False}):
+        for override in ({"architecture": 3510}, {"precision": "mxfp8"}):
             with self.subTest(override=override), self.assertRaisesRegex(ValueError, "PowLU"):
                 _build_runtime_artifacts(replace(spec, **override))
         _, fc, _, bc = _build_runtime_artifacts(spec)

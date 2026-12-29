@@ -40,8 +40,7 @@ class PowLUCommon {
   static_assert(COLUMN_GRAD_PITCH >= TILE_ELEMENTS + VECTOR_ELEMENTS &&
                 PACKED_GRAD_PITCH >= GRAD_ELEMENTS + VECTOR_ELEMENTS);
   static_assert(COLUMN_GRAD_PITCH % VECTOR_ELEMENTS == 0 && PACKED_GRAD_PITCH % VECTOR_ELEMENTS == 0);
-  static_assert(FORWARD_ELEMENTS / MASK_BITS_PER_WORD + 2 * MAX_ROWS <= FWD_CONTROL_ELEMENTS);
-  static_assert(MAX_ROWS * sizeof(BF) % 32 == 0, "weight buffers must include DMA padding");
+  static_assert(FORWARD_ELEMENTS / MASK_BITS_PER_WORD <= FWD_CONTROL_ELEMENTS);
 
   TBuf<TPosition::VECCALC> storage;
   GlobalTensor<BF> x;
@@ -56,15 +55,14 @@ class PowLUCommon {
     x.SetGlobalBuffer(reinterpret_cast<__gm__ BF *>(input));
   }
 
-  // The slot lifetime table in docs/design/powlu_design.md covers each
-  // layout. Slot 9 retains the activation while slot 7 is reused for dz.
+  // Slot 9 retains the gate value while slot 7 is reused for dy.
   template <uint32_t Stride = TILE_ELEMENTS>
   __aicore__ inline LocalTensor<float> Vec(uint32_t slot) {
     if constexpr (Stride == GRAD_ELEMENTS || Stride == COLUMN_GRAD_PITCH) {
       // Stagger simultaneous vector reads. Reclaim one padding vector
       // at these slots without overlapping either adjacent plane.
       constexpr uint32_t pitch = Stride == GRAD_ELEMENTS ? PACKED_GRAD_PITCH : COLUMN_GRAD_PITCH;
-      const bool shift = (slot == 3 || slot == 4 || (slot >= 7 && slot <= 13 && slot != 9));
+      const bool shift = (slot == 3 || slot == 4 || (slot >= 7 && slot <= COLUMN_CONTROL_SLOT && slot != 9));
       return storage.Get<float>()[slot * pitch - (shift ? VECTOR_ELEMENTS : 0)];
     }
     return storage.Get<float>()[slot * Stride];
@@ -84,21 +82,6 @@ class PowLUCommon {
     if (h > TILE_ELEMENTS || h % VECTOR_ELEMENTS != 0) return 0;
     uint32_t capacity = capacityLimit / static_cast<uint32_t>(h);
     return capacity > MAX_ROWS ? MAX_ROWS : capacity;
-  }
-
-  // A bit per lane, followed by up to 16 FP32 probabilities.
-  template <uint32_t Stride>
-  __aicore__ inline LocalTensor<float> Weights() {
-    return Control<Stride>()[Stride / MASK_BITS_PER_WORD];
-  }
-
-  template <uint32_t Stride>
-  __aicore__ inline void WeightRows(LocalTensor<float> data, uint32_t len, uint32_t count) {
-    auto p = Weights<Stride>();
-    for (uint32_t i = 0; i < count; ++i) {
-      auto row = data[i * len];
-      Muls(row, row, p.GetValue(i), len);
-    }
   }
 
   // Keep the input and output planes disjoint so the next MTE2
@@ -128,70 +111,8 @@ class PowLUCommon {
     }
   }
 
-  // Place BF16 weights after the FP32 weights, clear of the sign mask.
-  // Both probability formats share the plane input fence.
-  template <uint32_t Stride, class P>
-  __aicore__ inline void LoadWeights(GlobalTensor<P> prob, uint16_t count) {
-    if constexpr (sizeof(P) == sizeof(float)) {
-      DataCopyExtParams desc{1, count * uint32_t(sizeof(float)), 0, 0, 0};
-      DataCopyPadExtParams<float> pad{false, 0, 0, 0};
-      DataCopyPad(Weights<Stride>(), prob, desc, pad);
-    } else {
-      DataCopyExtParams desc{1, count * uint32_t(sizeof(BF)), 0, 0, 0};
-      DataCopyPadExtParams<BF> pad{false, 0, 0, 0};
-      DataCopyPad(Weights<Stride>()[MAX_ROWS].template ReinterpretCast<BF>(), prob, desc, pad);
-    }
-  }
-
-  template <uint32_t Stride, class P>
-  __aicore__ inline void ApplyWeights(LocalTensor<float> data, uint32_t len, uint16_t count) {
-    if constexpr (sizeof(P) != sizeof(float)) {
-      auto p = Weights<Stride>();
-      Cast(p, p[MAX_ROWS].template ReinterpretCast<BF>(), RoundMode::CAST_NONE, count);
-      PipeBarrier<PIPE_ALL>();
-    }
-    WeightRows<Stride>(data, len, count);
-  }
-
-  // Load a scalar weight on the column path.
-  template <class T>
-  __aicore__ inline void LoadScalar(LocalTensor<float> out, GlobalTensor<T> in, uint32_t size, uint16_t count = 1) {
-    uint32_t bytes = size * uint32_t(sizeof(T));
-    DataCopyExtParams desc{count, bytes, count > 1 ? bytes : 0u, 0, 0};
-    DataCopyPadExtParams<T> pad{false, 0, 0, 0};
-    PipeBarrier<PIPE_ALL>();
-    if constexpr (sizeof(T) == 4) {
-      DataCopyPad(out, in, desc, pad);
-      PipeBarrier<PIPE_ALL>();
-    } else {
-      auto raw = Vec(0).template ReinterpretCast<BF>();
-      DataCopyPad(raw, in, desc, pad);
-      PipeBarrier<PIPE_ALL>();
-      Cast(out, raw, RoundMode::CAST_NONE, size * count);
-      PipeBarrier<PIPE_ALL>();
-    }
-  }
-
-  template <class T>
-  __aicore__ inline void StoreScalar(GlobalTensor<T> out, LocalTensor<float> in, uint32_t size, uint16_t count = 1) {
-    uint32_t bytes = size * uint32_t(sizeof(T));
-    DataCopyExtParams desc{count, bytes, 0, count > 1 ? bytes : 0u, 0};
-    PipeBarrier<PIPE_ALL>();
-    if constexpr (sizeof(T) == 4) {
-      DataCopyPad(out, in, desc);
-      PipeBarrier<PIPE_ALL>();
-    } else {
-      auto raw = Vec(0).template ReinterpretCast<BF>();
-      Cast(raw, in, RoundMode::CAST_RINT, size * count);
-      PipeBarrier<PIPE_ALL>();
-      DataCopyPad(out, raw, desc);
-      PipeBarrier<PIPE_ALL>();
-    }
-  }
-
-  // Forward batches recycle the root as the sigmoid and slot 0 as output.
-  // Backward keeps the activation in slot 9. FP32 dp selects its high
-  // coefficient later, so it skips the analytic a*u product in slot 5.
+  // Forward multiplies by up. Backward needs the unscaled gate value
+  // in slot 9 and retains the intermediates for GateDerivative.
   template <uint32_t Stride, bool WithUp = true>
   __aicore__ inline void Activate(int64_t i, uint32_t len, uint32_t k, uint16_t count) {
     auto g = Vec<Stride>(1), u = Vec<Stride>(2), s = Vec<Stride>(3), ones = Vec<Stride>(4);

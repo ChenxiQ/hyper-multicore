@@ -15,7 +15,7 @@
 | --- | --- |
 | dispatch | 按专家归属传输路由后的输入行 |
 | up_proj | U = X · W1，得到 gate/up 两个分支 |
-| 激活 | 默认 SwiGLU，也可选择 SiTUGLU 或带权 PowLU。概率位置受激活类型与数值选项共同约束 |
+| 激活 | 默认 SwiGLU，也可选择 SiTUGLU 或 PowLU。默认在 FC2 后加权 |
 | down_proj | Y = A · W2 |
 | combine | 将结果返回源 rank，再按组件选定的概率语义恢复 token 输出 |
 
@@ -163,8 +163,8 @@ Ascend 950PR&950DT系列产品的 MXFP8 路径提供两个实验性框架扩展�
 | --- | --- | --- | --- | --- |
 | Eager 前反向、精确路由、Push / Pull | 支持 | 支持 | 支持 | 支持 |
 | SiTUGLU、SiLU 后裁剪 | 支持 | 支持 | 支持 | — |
-| [PowLU 加权激活](#powlu-加权激活) | — | 仅 FC2 前加权 | — | — |
-| FC2 前后加权（PowLU 除外） | 支持 | 支持 | 支持 | 支持 |
+| [PowLU 激活](#powlu-激活) | — | 支持 | — | — |
+| FC2 前后加权 | 支持 | 支持 | 支持 | 支持 |
 | FP32 partial dW | 支持 | 支持 | 支持 | 支持 |
 | PyTorch FX 前反向，使用 FC2 前加权 | 支持 | 支持 | 支持 | — |
 | [有界设备路由](#设备路由) | Pull | Pull | Pull | Pull、索引 Push 或 HotReplica Push / Pull |
@@ -271,14 +271,14 @@ Token Wave 调用也可采 Wave 事件。采集范围和限制见[诊断指南](
 | `SwiGLUParameters.clamp_after_silu` | `False` | 有裁剪上限时选择在 SiLU 前裁剪 gate。设为 `True` 时在 SiLU 后裁剪，仅支持 BF16 |
 | `SiTUGLUParameters.beta` | 必填 | SiTUGLU 的 beta。beta 和倒数须是正的 FP32 正常数 |
 | `SiTUGLUParameters.linear_beta` | `0.0` | 正值开启 up 分支 tanh，须可表示为有限正 FP32 |
-| `PowLUParameters.power_adaptive_m` | 必填 | 固定为 1、2、2.5、3.5 或 7，使用 [PowLU 加权激活](#powlu-加权激活) |
-| `MegaMoeNumericsOptions.apply_probs_before_fc2` | `False` | 选项对象默认在 FC2 后加权。PowLU 仅支持前加权，省略整个选项对象时自动启用 |
+| `PowLUParameters.power_adaptive_m` | 必填 | 固定为 1、2、2.5、3.5 或 7，使用 [PowLU 激活](#powlu-激活) |
+| `MegaMoeNumericsOptions.apply_probs_before_fc2` | `False` | 默认在 FC2 后加权，设为 True 时在 FC2 前加权 |
 | `MegaMoeNumericsOptions.token_reduction` | `None` | 继承执行预设。显式 `"default"` 保留原有归并。选择 `"expert_order_fp32"` 时，按逻辑专家 ID 稳定升序对路由输出和输入梯度执行分段 FP32 归并 |
 | `MegaMoeNumericsOptions.partial_weight_grad_dtype` | `None` | `None` 和 `"native"` 使用原生 partial dW 精度，`"float32"` 使用 FP32 partial dW |
 
 SiTUGLU 使用 BF16，且 I 须为 16 的倍数。
 
-#### PowLU 加权激活
+#### PowLU 激活
 
 `from hyper_multicore import PowLUParameters` 后，向现有 `activation` 参数传入
 `PowLUParameters(power_adaptive_m=2.5)`。m 必填，可取 1、2、2.5、3.5 或 7。
@@ -296,23 +296,11 @@ experts = MegaMoeExperts(
 output = experts(hidden_states, topk_ids, topk_weights, expert_weights=(gate_up_weight, down_weight))
 ```
 
-省略 `numerics_options` 时，PowLU 自动启用 FC2 前加权。显式传入该对象时须设置
-`apply_probs_before_fc2=True`。在 FP32 中完成门函数、up 分支相乘与路由加权，再将加权结果舍入到 BF16。
-反向使用保存的加权激活计算 FC2 权重梯度。门函数与未加权的乘积在反向任务内部按块重算。
-有效槽位即使概率为零也会计算路由梯度，输入 ID 必须遵循上文的有效专家编号约定。
-支持 Torch 非重入 checkpoint。该配置不支持 BF16 选择性重计算、融合共享专家或 MXFP8。
-
-显式传入 `MegaMoeNumericsOptions()` 时，其布尔字段默认为 `False`，PowLU 会拒绝该配置。
-即使只调整 partial dW，也要把以下对象传给 `numerics_options`。
-
-```python
-from hyper_multicore import MegaMoeNumericsOptions
-
-numerics_options = MegaMoeNumericsOptions(
-    partial_weight_grad_dtype="float32",
-    apply_probs_before_fc2=True,
-)
-```
+PowLU 与 SiTUGLU 一样输出 BF16 激活。默认由 MegaMoE 在 FC2 后加权。
+若需在 FC2 前加权，构造专家层时传入 `numerics_options=MegaMoeNumericsOptions(apply_probs_before_fc2=True)`。
+两种模式都由 MegaMoE 计算路由梯度。有效槽位即使概率为零也会计算该梯度，输入 ID 必须遵循上文的有效专家编号约定。
+支持 PyTorch 非重入 checkpoint。该配置不支持 BF16 选择性重计算、融合共享专家或 MXFP8。
+单卡独立调用见 [PowLU 接口](powlu.md)。
 
 ### 按专家顺序归并
 
@@ -383,14 +371,9 @@ up 在 `-L <= u <= L` 时传递梯度；越过边界后相应分支梯度为零�
 对于 BF16 路由专家，令 `a` 为门函数与 up 分支在加权前的乘积，`p` 为按专家行广播的 FP32 概率，
 `d` 为 FC2 传回的输入梯度转为 FP32 后的值。下表中的求和沿激活特征维执行。
 
-| 激活 | FC2 输入 | 路由梯度 dp |
-| --- | --- | --- |
-| SwiGLU、SiTUGLU | 先取 `a0 = BF16(a)`，再取 `BF16(FP32(a0) * p)` | `sum(FP32(a0) * d)` |
-| PowLU | `BF16(a * p)`，乘 p 前保留 FP32 | `sum(a * d)`，使用未提前舍入的乘积并补偿归约误差 |
-
-SwiGLU 和 SiTUGLU 先写出 BF16 激活，反向将 `d * p` 舍入到 BF16 后交给激活反向。
-PowLU 将加权并入激活，反向直接用 FP32 的 `d * p` 计算 gate 和 up 梯度，最后写为 BF16。
-具体公式和路由梯度的精度处理见 [PowLU 设计](design/powlu_design.md)。
+SwiGLU、SiTUGLU 和 PowLU 都先写出 `a0 = BF16(a)`，再将 `BF16(FP32(a0) * p)` 送入 FC2。
+反向按行计算 `dp = sum(FP32(a0) * d)`，并将 `BF16(d * p)` 传给激活反向。
+PowLU 的门函数及导数见 [PowLU 设计](design/powlu_design.md)。
 
 反向重算未加权激活，不执行除以 p。有效槽位即使 `p=0` 仍计算 dp。
 `dW2` 使用前向实际送入 FC2 的加权激活。checkpoint 重算沿用相应激活的裁剪、概率位置和舍入规则。

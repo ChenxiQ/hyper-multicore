@@ -67,11 +67,7 @@ __aicore__ inline bool IsPowLUTask(const TaskDesc &task) {
 __aicore__ inline bool IsPowLUTaskValid(const TaskDesc &task, uint32_t position) {
   const bool forward = task.task_type == TaskType::TASK_POWLU;
   if (position != (forward ? ProbabilityLayout::FORWARD_POSITION : ProbabilityLayout::BACKWARD_POSITION) ||
-      task.extra_value_0 != 0 ||
-      (task.extra_value_1 & ~static_cast<uint32_t>(ActivationTaskIteration::PERSISTENT_LANES)) !=
-          static_cast<uint32_t>(MegaMoeActivationWeighting::BEFORE_FC2) ||
-      task.tiling_data_position != (forward ? 18U : 24U) || task.tiling_data_offset != 0 ||
-      !IsProbabilityOperandValid(task, true, forward ? 1U : 2U, position)) return false;
+      task.tiling_data_position != (forward ? 18U : 24U) || task.tiling_data_offset != 0) return false;
   const auto &projection = task.inputs[forward ? 0 : 1];
   const auto &activation = forward ? task.outputs[0] : task.inputs[0];
   if (projection.input_position != (forward ? 7U : 9U) || activation.input_position != 8 ||
@@ -88,8 +84,9 @@ __aicore__ inline bool IsActivationTaskOptionsValid(const TaskDesc &task, uint32
   if ((task.extra_value_1 & ~allowed) != 0) return false;
   if ((GetSwiGluClampPosition(task) == SwiGluClampPosition::AFTER_SILU) && task.extra_value_0 == 0) return false;
   const bool weighted = GetMegaMoeActivationWeighting(task) == MegaMoeActivationWeighting::BEFORE_FC2;
-  if (IsSituGluTask(task) && (task.extra_value_0 != 0 || (task.extra_value_1 & 1U) != 0)) return false;
-  const bool forward = task.task_type == TaskType::TASK_SWI_GLU || task.task_type == TaskType::TASK_SITU_GLU;
+  if ((IsSituGluTask(task) || IsPowLUTask(task)) && (task.extra_value_0 != 0 || (task.extra_value_1 & 1U) != 0)) return false;
+  const bool forward = task.task_type == TaskType::TASK_SWI_GLU || task.task_type == TaskType::TASK_SITU_GLU ||
+                       task.task_type == TaskType::TASK_POWLU;
   const uint32_t inputs = forward ? 1U : 2U;
   return IsProbabilityOperandValid(task, weighted, inputs, probability_position);
 }
@@ -120,7 +117,7 @@ __aicore__ inline bool IsMoeTaskOptionsValid(const TaskDesc &task, uint32_t prob
              task.num_inputs == 3 && task.num_outputs == 1;
     case TaskType::TASK_POWLU:
     case TaskType::TASK_POWLU_GRAD:
-      return IsPowLUTaskValid(task, probability_position);
+      return IsActivationTaskOptionsValid(task, probability_position) && IsPowLUTaskValid(task, probability_position);
     case TaskType::TASK_SWI_GLU:
     case TaskType::TASK_SWI_GLU_GRAD:
     case TaskType::TASK_SITU_GLU:

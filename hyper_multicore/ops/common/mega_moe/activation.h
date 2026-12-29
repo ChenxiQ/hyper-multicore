@@ -77,7 +77,9 @@ __aicore__ inline float GetSwiGluClampLimit(const TaskDesc &task) {
 
 __aicore__ inline void RunMoeActivationForward(const TaskDesc &task, GM_ADDR input, GM_ADDR output, int64_t rows,
                                                int64_t width, GM_ADDR tiling, const SituParameters &params) {
-  if (IsSituGluTask(task)) {
+  if (IsPowLUTask(task)) {
+    RunPowLUTile<false>(input, nullptr, output, rows, width, tiling);
+  } else if (IsSituGluTask(task)) {
     RunSiTUGlu<false>(input, nullptr, output, rows, width, params);
   } else {
     swi_glu(input, output, nullptr, tiling, GetSwiGluClampLimit(task),
@@ -86,19 +88,16 @@ __aicore__ inline void RunMoeActivationForward(const TaskDesc &task, GM_ADDR inp
 }
 
 // All activations share the same dynamic row ownership and completion event.
-// Only SwiGLU may mutate a per-worker tail record. PowLU owns both weighting
-// and the row reduction, so it never enters the split weighting path.
+// Only SwiGLU may mutate a per-worker tail record.
 struct ActivationDispatcher {
   template <bool Backward, class Worker>
   __aicore__ static inline void Run(Worker &worker, const TaskDesc &task, GM_ADDR *inputs,
                                     GM_ADDR config) {
-    const bool powlu = IsPowLUTask(task);
     const bool swiglu = task.task_type == (Backward ? TaskType::TASK_SWI_GLU_GRAD : TaskType::TASK_SWI_GLU);
     if constexpr (Backward) {
       if (swiglu && !task.inputs[0].dynamic_shape && !task.outputs[0].dynamic_shape) return;
     }
     GM_ADDR record = inputs[task.tiling_data_position];
-    const float m = powlu ? ReadPowLUParameters(record) : 0.0f;
     const auto &anchor = Backward ? task.inputs[0] : task.outputs[0];
     const auto range = GetActivationRows(task, anchor, inputs, config);
     for (int64_t row = range.first; row < range.end; row += range.stride) {
@@ -106,12 +105,6 @@ struct ActivationDispatcher {
       GM_ADDR input = ActivationOperand(inputs, task.inputs[Backward ? 1 : 0], row);
       GM_ADDR output = ActivationOperand(inputs, task.outputs[0], row);
       GM_ADDR gradient = Backward ? ActivationOperand(inputs, task.inputs[0], row) : nullptr;
-      if (powlu) {
-        const auto &aux = task.outputs[task.num_outputs - 1];
-        RunPowLUTile<Backward>(input, gradient, output, inputs[aux.input_position], aux.dim[1],
-                               row, rows, anchor.dim[1], record, m);
-        continue;
-      }
       GM_ADDR tiling = record;
       if (swiglu && rows < task.task_split_value) {
         tiling = record + SWIGLU_RECORD_BYTES * (AscendC::GetBlockIdx() + 1);

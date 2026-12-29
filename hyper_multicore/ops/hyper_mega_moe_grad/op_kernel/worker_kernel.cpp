@@ -210,6 +210,10 @@ class KernelWorker : public KernelWorkerBase<KernelWorker, VectorWorkerPolicy::L
                 row * sizeof(float), rows, width);
       }
     }
+    if (IsPowLUTask(task)) {
+      RunPowLUTile<true>(input, gradient, output, rows, task.inputs[0].dim[1], tiling);
+      return;
+    }
     if (IsSituGluTask(task)) {
       RunSiTUGlu<true>(input, gradient, output, rows, task.inputs[0].dim[1], params);
       return;

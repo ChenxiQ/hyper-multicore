@@ -19,7 +19,7 @@ import struct
 from dataclasses import dataclass
 from typing import Literal
 
-from hyper_multicore.modules.powlu.coefficients import validate_power
+from hyper_multicore.modules.powlu import validate_power
 
 
 def _is_finite_number(value: object) -> bool:
@@ -94,7 +94,7 @@ class SiTUGLUParameters:
 
 @dataclass(frozen=True, kw_only=True)
 class PowLUParameters:
-    """Weighted BF16 PowLU with a fixed, non-trainable exponent parameter."""
+    """BF16 PowLU with a fixed, non-trainable exponent parameter."""
 
     power_adaptive_m: float
 
@@ -109,9 +109,8 @@ ActivationParameters = SwiGLUParameters | SiTUGLUParameters | PowLUParameters
 class MegaMoeNumericsOptions:
     """Probability placement, token reduction and partial weight-gradient precision.
 
-    Numerical choices are fixed for the executor. Before-FC2 weighting
-    rounds SwiGLU and SiTUGLU to BF16 before multiplying FP32 probabilities.
-    PowLU multiplies in FP32 and rounds only the weighted result to BF16.
+    For BF16 routed experts, before-FC2 weighting multiplies the rounded
+    BF16 activation by FP32 routing probabilities for every activation type.
     Activation-specific parameters belong to the activation object.
     For A3 BF16 HotReplica, None or "native" always uses BF16 split-expert
     partials; "float32" always uses FP32 partials. Both merge in FP32 and

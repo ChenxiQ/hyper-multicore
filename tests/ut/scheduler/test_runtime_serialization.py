@@ -325,7 +325,7 @@ class TestRuntimeCppReader(unittest.TestCase):
         for family, forward, grad, sizes in (
             (0, TaskType.TASK_SWI_GLU, TaskType.TASK_SWI_GLU_GRAD, (capacity, capacity)),
             (2, TaskType.TASK_SITU_GLU, TaskType.TASK_SITU_GLU_GRAD, (8, 8)),
-            (4, TaskType.TASK_POWLU, TaskType.TASK_POWLU_GRAD, (32, 65568)),
+            (4, TaskType.TASK_POWLU, TaskType.TASK_POWLU_GRAD, (4, 4)),
         ):
             for backward, kind, size in ((False, forward, sizes[0]), (True, grad, sizes[1])):
                 task.task_type = kind
@@ -376,6 +376,12 @@ class TestRuntimeCppReader(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         validate_task_options(task)
+            task.num_outputs = 1
+            for flags in (0, 2):
+                task.extra_value_1 = flags
+                self.assertTrue(self.reader.valid_moe_task(ctypes.byref(task), port))
+                validate_task_options(task)
+            task.num_outputs = 2
             task.extra_value_1 = 4
             for obj, field, invalid in (
                 (task, "extra_value_0", 1), (task, "tiling_data_position", 0), (task, "tiling_data_offset", 4),

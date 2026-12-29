@@ -118,12 +118,12 @@ def _rounded_oracle(
         group_list = torch.bincount(ids.reshape(-1).to(torch.int64), minlength=first.shape[0]).cumsum(0)
         projection = grouped_matmul(routed, first, group_list=group_list)
         if isinstance(parameters, PowLUParameters):
-            # Weight the full FP32 product and round exactly once at the FC2 boundary.
+            # The activation writes BF16 before the shared probability step.
             gate, up = projection.float().chunk(2, dim=-1)
             positive = gate > 0
             t = torch.where(positive, gate, torch.ones_like(gate))
             powered = t.pow(parameters.power_adaptive_m / (1 + t.sqrt()))
-            activation = torch.where(positive, powered, gate) * gate.sigmoid() * up
+            activation = (torch.where(positive, powered, gate) * gate.sigmoid() * up).to(projection.dtype)
         elif isinstance(parameters, SiTUGLUParameters):
             gate, up = projection.float().chunk(2, dim=-1)
             beta, linear = parameters.beta, parameters.linear_beta
@@ -873,8 +873,21 @@ def _powlu_boundary_routes(indices: list[torch.Tensor], counts: tuple[int, ...])
     indices[:] = routes.split([len(part) for part in indices])
 
 
+def _powlu_zero_weight_probes(projection, states, upstream, intermediate):
+    """Probe cancellation on row 2 and a nonzero dTopK on row 4, both at p=0."""
+    projection[2, :2] = torch.tensor([8.0625, 8.])
+    projection[2, intermediate:intermediate + 2] = 1
+    for state, grad in zip(states, upstream):
+        state[2, :3] = torch.tensor([0., 0., 1.])
+        grad[2].zero_()
+        grad[2, 0] = 1
+        state[4, :3] = state[2, :3]
+        grad[4].zero_()
+        grad[4, 1] = 1
+
+
 def _check_powlu_case(rank: int, device: torch.device, hidden: int, intermediate: int,
-                      power: float, mode: str, counts: tuple[int, ...]) -> dict:
+                      power: float, mode: str, counts: tuple[int, ...], before_fc2: bool) -> dict:
     """Check one two-rank shape against the grouped reference, including checkpoint replay."""
     weights, inputs = _numerical_mode_fixture(2, hidden=hidden, intermediate=intermediate)
     states, indices, probabilities, upstream = inputs
@@ -883,14 +896,7 @@ def _check_powlu_case(rank: int, device: torch.device, hidden: int, intermediate
         state[1::7, 0] = 2 ** -15
     cancellation = intermediate == _INTERMEDIATE and power == 2.5
     if cancellation:
-        # Route slot 1 has p=0 on row 2. Isolate two columns of expert 3 whose
-        # activations round to the same BF16 value. FC2 column 0 subtracts them.
-        weights[0][-1, 2, :2] = torch.tensor([8.0625, 8.])
-        weights[0][-1, 2, intermediate:intermediate + 2] = 1
-        for state, grad in zip(states, upstream):
-            state[2, :3] = torch.tensor([0., 0., 1.])
-            grad[2].zero_()
-            grad[2, 0] = 1
+        _powlu_zero_weight_probes(weights[0][-1], states, upstream, intermediate)
     _powlu_boundary_routes(indices, counts)
     actual_counts = torch.bincount(torch.cat(indices).flatten().long(), minlength=len(counts))
     assert actual_counts.tolist() == list(counts)
@@ -900,14 +906,16 @@ def _check_powlu_case(rank: int, device: torch.device, hidden: int, intermediate
     layout, dtype = ("EIO", torch.float32) if mode == "push" else ("EOI", torch.bfloat16)
     batch = (states, indices, [p.to(dtype) for p in probabilities], upstream)
     parameters = PowLUParameters(power_adaptive_m=power)
-    expected = _rounded_oracle(weights, batch, before_fc2=True, parameters=parameters)
+    expected = _rounded_oracle(weights, batch, before_fc2=before_fc2, parameters=parameters)
     if cancellation:
-        assert expected[2][2, 1].item() > 0.004, "Missing zero-weight dTopK cancellation signal"
+        assert expected[2][2, 1].item() == 0, "BF16 activation must round before weighting"
+        assert expected[2][4, 1].abs().item() > 1, "A zero-weight route must retain dTopK"
     if intermediate > 2048:
         assert expected[2][:, 1].abs().max().item() > 1, "Missing tail-only dTopK signal"
     layer = _MegaMoeExperts(
         hidden_size=hidden, intermediate_size=intermediate, num_experts=len(counts),
         top_k=2, ep_group=dist.group.WORLD, expert_weight_layout=layout, activation=parameters,
+        numerics_options=MegaMoeNumericsOptions(apply_probs_before_fc2=True) if before_fc2 else None,
         tuning_options=MegaMoeTuningOptions(dispatch_mode=mode),
     ).to(device=device, dtype=torch.bfloat16)
     try:
@@ -920,6 +928,7 @@ def _check_powlu_case(rank: int, device: torch.device, hidden: int, intermediate
         checks = [_check_numerical_mode(layer, batch, expected, rank, device, replay=replay)
                   for replay in (False, True)]
         return {"hidden": hidden, "intermediate": intermediate, "expert_counts": actual_counts.tolist(),
+                "before_fc2": before_fc2,
                 "m": power, "dispatch_mode": mode, "layout": layout, "probability_dtype": str(dtype),
                 "checks": checks}
     finally:
@@ -954,13 +963,14 @@ def _run_powlu(*, wide: bool) -> None:
         else:
             cases = [(_HIDDEN, _INTERMEDIATE, power, mode, cold)
                      for power in (1.0, 2.0, 2.5, 3.5, 7.0) for mode in modes]
-        records = [_check_powlu_case(rank, device, *case) for case in cases]
+        records = [_check_powlu_case(rank, device, *case, before_fc2)
+                   for case in cases for before_fc2 in (False, True)]
         if wide:
             write_evidence({"status": "passed", "cases": records})
             return
         training = [_check_weighted_training(PowLUParameters(power_adaptive_m=m), mode, rank, world, device)
                     for m, mode in ((2.5, "push"), (3.5, "pull"))]
-        # SiTUGLU shares the dispatcher but retains its original BF16 rounding boundary.
+        # SiTUGLU exercises the same dispatcher and probability path.
         situ = _check_weighted_training(SiTUGLUParameters(beta=4.0), "push", rank, world, device)
         write_evidence({"status": "passed", "cases": records, "training": training, "situ_control": situ})
     finally:

@@ -70,8 +70,6 @@ def _validate_powlu(task: Any) -> None:
     forward = task.task_type == TaskType.TASK_POWLU
     if task.extra_value_0 or task.extra_value_1 & SwiGluClampPosition.AFTER_SILU:
         raise ValueError("PowLU cannot carry clipping options")
-    if activation_weighting(task) != MegaMoeActivationWeighting.BEFORE_FC2:
-        raise ValueError("PowLU requires weighting before FC2")
     if task.tiling_data_position != (18 if forward else 24) or task.tiling_data_offset:
         raise ValueError("invalid PowLU tiling location")
     _validate_powlu_operands(task, forward)

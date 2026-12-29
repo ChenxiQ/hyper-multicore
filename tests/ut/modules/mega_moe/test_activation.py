@@ -52,7 +52,7 @@ class TestActivation(TestCase):
             SiTUGLUParameters()  # pylint: disable=missing-kwoa
 
     def test_powlu_config(self):
-        """PowLU binds FP32 weighting before FC2 and keeps m in the resource identity."""
+        """PowLU defaults to weighting after FC2 and keeps m in the resource identity."""
         for value in (False, True, None, "1", 0, -1, 3, float("inf"), float("nan")):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "power_adaptive_m"):
                 PowLUParameters(power_adaptive_m=value)
@@ -60,7 +60,7 @@ class TestActivation(TestCase):
         for m in (2.5, 2.5, 3.5):
             layer = MegaMoeExperts(**_EXPERT_OPTIONS, activation=PowLUParameters(power_adaptive_m=m))
             self.addCleanup(layer.close)
-            self.assertTrue(layer.apply_probs_before_fc2)
+            self.assertFalse(layer.apply_probs_before_fc2)
             layers.append(layer)
         with self.assertRaisesRegex(ValueError, "identical configuration"):
             MegaMoeExperts.share_execution_resources(layers)
@@ -68,23 +68,20 @@ class TestActivation(TestCase):
         for options, message in (
             ({"precision": "mxfp8"}, "BF16"),
             ({"shared_intermediate_size": 16}, "shared expert"),
-            ({"numerics_options": MegaMoeNumericsOptions(apply_probs_before_fc2=False)}, "before_fc2"),
             ({"recompute_options": MegaMoeRecomputeOptions(activation=True)}, "recomputation"),
         ):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, message):
                 MegaMoeExperts(**_EXPERT_OPTIONS, activation=layers[0].activation, **options)
 
     def test_powlu_explicit_numerics(self):
-        """Only omitted options inherit pre-FC2 weighting, even for partial dW overrides."""
-        activation = PowLUParameters(power_adaptive_m=2.5)
-        for kwargs in ({}, {"partial_weight_grad_dtype": "float32"}):
-            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, "apply_probs_before_fc2=True"):
-                MegaMoeExperts(**_EXPERT_OPTIONS, activation=activation,
-                               numerics_options=MegaMoeNumericsOptions(**kwargs))
-            options = MegaMoeNumericsOptions(apply_probs_before_fc2=True, **kwargs)
-            layer = MegaMoeExperts(**_EXPERT_OPTIONS, activation=activation, numerics_options=options)
-            self.addCleanup(layer.close)
-            self.assertTrue(layer.apply_probs_before_fc2)
+        """PowLU follows SiTUGLU for omitted and explicit probability placement."""
+        for activation in (PowLUParameters(power_adaptive_m=2.5), SiTUGLUParameters(beta=4.0)):
+            for kwargs in ({}, {"partial_weight_grad_dtype": "float32"}, {"apply_probs_before_fc2": False},
+                           {"apply_probs_before_fc2": True}):
+                options = MegaMoeNumericsOptions(**kwargs)
+                layer = MegaMoeExperts(**_EXPERT_OPTIONS, activation=activation, numerics_options=options)
+                self.addCleanup(layer.close)
+                self.assertEqual(layer.apply_probs_before_fc2, kwargs.get("apply_probs_before_fc2", False))
 
     def test_powlu_requires_a3(self):
         """Reject A2 despite its common architecture and reject mismatched device identities."""

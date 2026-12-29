@@ -72,8 +72,9 @@ EP 配置一致性检查比较激活参数，反向保留对应前向的 plan。
 
 PowLU 使用前向任务 155、反向任务 156，保留 activation 别名和原有的专家行分块。
 协议低位表示 Pull，普通激活、SiTUGLU 和 PowLU 分别使用 0/1、2/3 和 4/5。
-前向输入为端口 7，输出为 8，概率别名为 16。反向输入为 8、9，输出为 10，概率别名为 25。
-概率工作区的 received_p 由两方向读取，反向写 received_dp。端口 5 保留前向的加权结果供 w2_grad 使用。
+前向输入为端口 7，输出为 8。反向输入为 8、9，输出为 10。
+仅在 FC2 前加权时，激活任务附加前向端口 16 和反向端口 25 的概率别名。
+公共概率处理逻辑读取 received_p，反向写 received_dp。端口 5 保留实际 FC2 输入供 w2_grad 使用。
 
 [激活启动校验](../../hyper_multicore/ops/common/mega_moe/activation_launch.h)在 BF16 Worker 按方向分发前执行。
 前向从端口 18、反向从端口 24 取得参数记录，偏移均为零。任务方向和激活家族必须与本次执行一致。
@@ -81,9 +82,8 @@ Worker 检查记录指针，并按 64 位字节数校验长度，然后才读取
 SiTUGLU 使用 8 字节只读记录。SwiGLU 每条记录 80 字节，须容纳默认记录和每个 AIV 的尾块记录，
 当前 AIV 编号必须小于 RuntimeHeader 的 `num_workers`。
 
-PowLU 的只读 tiling 位于前向端口 18 和反向端口 24。前 32 字节由小端 FP32 的 m 和 28 字节零填充组成。
-反向从偏移 32 开始依次存储 8192 个 FP32 高位系数和 8192 个 FP32 残差系数，合计 65,568 字节。
-高位按 BF16 舍入，残差由 FP64 门值减去高位得到。按 m 缓存主机系数，打包后的设备张量随 plan 持有。
+PowLU 的前反向各使用一条 4 字节只读记录，内容为小端 FP32 的 m。绑定时检查实际 SoC 和 `NPU_ARCH=2201`，
+仅支持 Atlas A3系列产品。主机与设备实现需配套安装。
 
 三种激活共用分片校验和[任务迭代选项](../../hyper_multicore/ops/common/activation_task_options.h)。
 `ActivationTaskIteration` 的分块模式编码为 0，常驻模式编码为 2。BF16 计划保留
@@ -91,14 +91,15 @@ PowLU 的只读 tiling 位于前向端口 18 和反向端口 24。前 32 字节�
 记录内容由任务类型决定，端口编号和序列化布局保持不变。
 
 [激活分发器](../../hyper_multicore/ops/common/mega_moe/activation.h) 在前反向共用同一套专家行分块和尾块处理。
-只有 SwiGLU 更新可写尾块记录。SiTUGLU 和 SwiGLU 继续使用原有的分步加权路径。
-[PowLU 适配器](../../hyper_multicore/ops/common/mega_moe/powlu/adapter.h) 以任务首行定位 received_p 和 received_dp，
-调用设备计算类的 `Process(0, 1)`，避免再次按全局核编号分片。每个非空区间创建局部 TPipe，退出前完成所有流水线操作。
-前向将 FP32 加权结果写为 BF16，反向直接从原始 FC2 输入梯度和未加权激活计算路由梯度，跳过通用概率处理。
+只有 SwiGLU 更新可写尾块记录。[PowLU 适配器](../../hyper_multicore/ops/common/mega_moe/powlu/adapter.h)
+对当前区间调用设备计算类的 `Process(0, 1)`，避免再次按全局核编号分片。
+每个非空区间创建局部 TPipe，退出前完成所有流水线操作。
+门函数、导数、行列分块和 UB 用量见 [PowLU 设计](powlu_design.md)。
 
-PowLU 仅支持 Atlas A3系列产品。绑定设备时同时检查 SoC 和 `NPU_ARCH=2201`。
-路由概率无论来自 BF16 还是 FP32，适配器都使用 FP32 概率平面和带补偿表的反向计算类。
-门函数导数、单次舍入的依据、查表与归约、行列分块及 UB 用量见 [PowLU 设计](powlu_design.md)。
+三种激活都输出 BF16。FC2 前加权时，Worker 调用
+[RoutingProbabilityTile](../../hyper_multicore/ops/common/mega_moe/routing_probabilities.h)
+完成概率乘法。反向按块重算 BF16 激活，由该公共逻辑归约路由梯度并将加权后的 BF16 梯度传给激活反向。
+FC2 后加权时，激活任务不接触概率工作区。
 
 BF16 的 plan 将实际 H/I 传给 GMM 与 SwiGLU tiling 准备逻辑。
 当前[前向 tiling](../../hyper_multicore/modules/mega_moe/backends/bf16/forward/tiling_tables.py)和
